@@ -43,7 +43,7 @@ const inputEmail = ref(props.email);
                     name="email"
                     autocomplete="email"
                     v-model="inputEmail"
-                                        readonly
+                    readonly
                 />
                 <InputError :message="errors.email" />
             </div>
@@ -54,7 +54,7 @@ const inputEmail = ref(props.email);
                     id="password"
                     name="password"
                     autocomplete="new-password"
-                                        autofocus
+                    autofocus
                     placeholder="Password baru"
                     :passwordrules="passwordRules"
                 />
@@ -67,7 +67,7 @@ const inputEmail = ref(props.email);
                     id="password_confirmation"
                     name="password_confirmation"
                     autocomplete="new-password"
-                                        placeholder="Ulangi password baru"
+                    placeholder="Ulangi password baru"
                     :passwordrules="passwordRules"
                 />
                 <InputError :message="errors.password_confirmation" />

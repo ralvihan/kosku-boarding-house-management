@@ -12,7 +12,8 @@ import { email } from '@/routes/password';
 defineOptions({
     layout: {
         title: 'Lupa password',
-        description: 'Masukkan email akun kamu untuk menerima link reset password',
+        description:
+            'Masukkan email akun kamu untuk menerima link reset password',
     },
 });
 

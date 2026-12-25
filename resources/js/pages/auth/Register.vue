@@ -117,12 +117,7 @@ defineOptions({
 
         <div class="text-center text-sm text-muted-foreground">
             Sudah punya akun?
-            <TextLink
-                :href="login()"
-                
-                :tabindex="7"
-                >Masuk</TextLink
-            >
+            <TextLink :href="login()" :tabindex="7">Masuk</TextLink>
         </div>
     </Form>
 </template>

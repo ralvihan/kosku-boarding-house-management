@@ -27,8 +27,7 @@ const authConfigContent = computed<TwoFactorConfigContent>(() => {
 
     return {
         title: 'Kode autentikasi',
-        description:
-            'Masukkan kode dari aplikasi autentikator kamu.',
+        description: 'Masukkan kode dari aplikasi autentikator kamu.',
         buttonText: 'pakai kode pemulihan',
     };
 });
@@ -82,7 +81,11 @@ const toggleRecoveryMode = (clearErrors: () => void): void => {
                     </div>
                     <InputError :message="errors.code" />
                 </div>
-                <Button type="submit" size="lg" class="w-full" :disabled="processing"
+                <Button
+                    type="submit"
+                    size="lg"
+                    class="w-full"
+                    :disabled="processing"
                     >Lanjutkan</Button
                 >
                 <div class="text-center text-sm text-muted-foreground">
@@ -113,7 +116,11 @@ const toggleRecoveryMode = (clearErrors: () => void): void => {
                     required
                 />
                 <InputError :message="errors.recovery_code" />
-                <Button type="submit" size="lg" class="w-full" :disabled="processing"
+                <Button
+                    type="submit"
+                    size="lg"
+                    class="w-full"
+                    :disabled="processing"
                     >Lanjutkan</Button
                 >
 

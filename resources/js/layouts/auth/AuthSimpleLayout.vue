@@ -24,7 +24,10 @@ defineProps<{
                 </Link>
                 <div v-if="title || description" class="flex flex-col gap-1.5">
                     <h1 class="m-0 text-2xl font-bold">{{ title }}</h1>
-                    <p v-if="description" class="m-0 text-sm text-muted-foreground">
+                    <p
+                        v-if="description"
+                        class="m-0 text-sm text-muted-foreground"
+                    >
                         {{ description }}
                     </p>
                 </div>

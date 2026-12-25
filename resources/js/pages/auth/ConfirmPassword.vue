@@ -45,7 +45,7 @@ defineOptions({
                 <PasswordInput
                     id="password"
                     name="password"
-                                        required
+                    required
                     autocomplete="current-password"
                     autofocus
                 />
