@@ -1,0 +1,178 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './legacy.css' layer(components);
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-sans:
+        'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif,
+        'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
+        'Noto Color Emoji';
+
+    --radius-lg: var(--radius);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-sm: calc(var(--radius) - 4px);
+
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-field: var(--field);
+    --color-ring: var(--ring);
+
+    --color-chart-1: var(--chart-1);
+    --color-chart-2: var(--chart-2);
+    --color-chart-3: var(--chart-3);
+    --color-chart-4: var(--chart-4);
+    --color-chart-5: var(--chart-5);
+
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+}
+
+:root {
+    --background: #ffffff;
+    --foreground: #1d1b19;
+    --card: #ffffff;
+    --card-foreground: #1d1b19;
+    --popover: #ffffff;
+    --popover-foreground: #1d1b19;
+    --primary: #d9623b;
+    --primary-foreground: #ffffff;
+    --secondary: #f3f1ee;
+    --secondary-foreground: #1d1b19;
+    --muted: #f3f1ee;
+    --muted-foreground: #6f6a65;
+    --accent: #f3f1ee;
+    --accent-foreground: #1d1b19;
+    --destructive: #c23b3b;
+    --destructive-foreground: #c23b3b;
+    --border: #ece9e5;
+    --input: #e4e0db;
+    --ring: #d9623b;
+    --chart-1: oklch(0.646 0.222 41.116);
+    --chart-2: oklch(0.6 0.118 184.704);
+    --chart-3: oklch(0.398 0.07 227.392);
+    --chart-4: oklch(0.828 0.189 84.429);
+    --chart-5: oklch(0.769 0.188 70.08);
+    --radius: 0.625rem;
+    --sidebar: #faf9f7;
+    --sidebar-foreground: #1d1b19;
+    --sidebar-primary: #d9623b;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #f3f1ee;
+    --sidebar-accent-foreground: #1d1b19;
+    --sidebar-border: #ece9e5;
+    --sidebar-ring: #d9623b;
+    --field: #faf9f7;
+    --good: #1f8a5b;
+    --good-bg: #e1f4ea;
+    --warn: #b86a12;
+    --warn-bg: #fdf0d8;
+    --bad: #c23b3b;
+    --bad-bg: #fde7e4;
+    --accent-soft: #fbe9e1;
+    --muted-bg: #f3f1ee;
+    --muted-bg-hover: #e8e4df;
+    --primary-hover: #c4552f;
+    --ink: #1d1b19;
+    --bg: var(--background);
+    --surface: var(--card);
+    --text: var(--foreground);
+    --primary-text: var(--primary-foreground);
+    color-scheme: light;
+}
+
+.dark {
+    --background: #141210;
+    --foreground: #f7f5f2;
+    --card: #1c1a17;
+    --card-foreground: #f7f5f2;
+    --popover: #1c1a17;
+    --popover-foreground: #f7f5f2;
+    --primary: #e0714a;
+    --primary-foreground: #ffffff;
+    --secondary: #2a2723;
+    --secondary-foreground: #f7f5f2;
+    --muted: #2a2723;
+    --muted-foreground: #aaa39b;
+    --accent: #2a2723;
+    --accent-foreground: #f7f5f2;
+    --destructive: #c94b4b;
+    --destructive-foreground: #f08080;
+    --border: #322e29;
+    --input: #3a3630;
+    --ring: #e0714a;
+    --chart-1: oklch(0.488 0.243 264.376);
+    --chart-2: oklch(0.696 0.17 162.48);
+    --chart-3: oklch(0.769 0.188 70.08);
+    --chart-4: oklch(0.627 0.265 303.9);
+    --chart-5: oklch(0.645 0.246 16.439);
+    --sidebar: #1c1a17;
+    --sidebar-foreground: #f7f5f2;
+    --sidebar-primary: #e0714a;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #2a2723;
+    --sidebar-accent-foreground: #f7f5f2;
+    --sidebar-border: #322e29;
+    --sidebar-ring: #e0714a;
+    --field: #221f1c;
+    --good: #5cc996;
+    --good-bg: #143526;
+    --warn: #e6a552;
+    --warn-bg: #3a2a12;
+    --bad: #f08080;
+    --bad-bg: #3d1c1a;
+    --accent-soft: #3a241b;
+    --muted-bg: #2a2723;
+    --muted-bg-hover: #36322d;
+    --primary-hover: #c96240;
+    --ink: #f7f5f2;
+    --bg: var(--background);
+    --surface: var(--card);
+    --text: var(--foreground);
+    --primary-text: var(--primary-foreground);
+    color-scheme: dark;
+}
+
+@layer base {
+    * {
+        @apply border-border outline-ring/50;
+    }
+
+    body {
+        @apply bg-background text-foreground;
+    }
+}
