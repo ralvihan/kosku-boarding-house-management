@@ -1,6 +1,6 @@
 # KosKu
 
-![Go](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)
+![Laravel](https://img.shields.io/badge/Laravel-13-EF3B2D?logo=laravel&logoColor=white)
 ![Vue.js](https://img.shields.io/badge/Vue.js-3-4FC08D?logo=vuedotjs&logoColor=white)
 ![MySQL](https://img.shields.io/badge/Database-MySQL-4479A1?logo=mysql&logoColor=white)
 ![Project status](https://img.shields.io/badge/Status-In_Development-blue)
@@ -20,7 +20,30 @@ Built for **residents, property owners, management teams, and platform administr
 
 ## Technology
 
-**Go · Vue 3 · MySQL**
+**Application:** Laravel 13 · Vue 3 · Inertia · MySQL/SQLite
+
+The Go API and standalone Vue SPA have been removed. All public pages,
+authentication, authorization, uploads, billing, chat, notifications,
+promotions, tenancy management, and administration now run through
+the Laravel application at the repository root.
+
+## Development
+
+```powershell
+composer install
+npm install
+php artisan migrate
+composer run dev
+```
+
+Open `http://localhost:8000`.
+
+Laravel Fortify owns login, registration, password reset, email verification,
+session authentication, passkeys, and two-factor authentication. Protected
+API and page requests use Laravel CSRF, session middleware, authorization,
+throttling, validation, and role/Kos scoping.
+
+See [docs/architecture-and-workflow.md](docs/architecture-and-workflow.md).
 
 ---
 
