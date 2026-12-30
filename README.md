@@ -4,58 +4,12 @@
   <p><strong>Find a boarding house and manage your rental in one place.</strong></p>
 </div>
 
-## About
+## About KosKu
 
-KosKu is a web app for finding *kos* (boarding houses) and managing the rental from start to finish. It connects people looking for a room with owners and managers, and keeps rooms, residents, bills, and communication in one system.
+Looking for a *kos* (boarding house) often means jumping between listings and chats. Running one means keeping track of rooms, residents, payments, and messages, usually all by hand.
 
-KosKu does not rent out rooms itself. The rental is between the owner and the resident, and KosKu helps record and manage it.
+KosKu brings both sides together. People can explore boarding houses and see the prices, facilities, rules, location, photos, and reviews before deciding. Once they move in, their bills, payment proofs, requests, and announcements stay in the same place.
 
-## Features
+For owners and managers, KosKu keeps daily operations organized: rooms and residents, billing and due date reminders, chat and reports, and promotions to help their boarding house get noticed. Every registered boarding house is reviewed by an administrator.
 
-- **Discovery**: search and filter boarding houses, with prices, facilities, rules, location, photos, and reviews.
-- **Rooms and residents**: room types, room status, resident invites, rental extensions, and room transfers.
-- **Billing**: invoices, payment proof uploads, partial payments, payment relief requests, receipts, and due date reminders.
-- **Communication**: announcements, chat, notifications, reviews, and reports.
-- **Promotion**: paid promotion packages with views and click statistics.
-- **Administration**: boarding house approval, appeals, and promotion review.
-- **Security**: email verification, two-factor authentication, and passkeys.
-
-## Roles
-
-| Role | What they do |
-| --- | --- |
-| User | Browse boarding houses or register a new one |
-| Resident | View bills, pay, and send requests |
-| Owner | Manage the boarding house, rooms, members, and promotions |
-| Manager | Help the owner run daily operations |
-| Administrator | Review registrations, appeals, and promotions |
-
-## Tech stack
-
-Laravel 13, Inertia.js, Vue 3, TypeScript, Tailwind CSS 4, and Leaflet.
-
-## Getting started
-
-Requirements: PHP 8.3+, Composer, Node.js, and a database.
-
-```bash
-git clone https://github.com/ralvihan/kosku-boarding-house-management.git
-cd kosku-boarding-house-management
-composer install
-npm install
-cp .env.example .env
-php artisan key:generate
-```
-
-Set your database in `.env`, then run:
-
-```bash
-php artisan migrate --seed
-php artisan serve
-```
-
-In a second terminal:
-
-```bash
-npm run dev
-```
+KosKu does not rent out rooms itself. The rental stays between the owner and the resident, and KosKu helps them record and manage it clearly.
