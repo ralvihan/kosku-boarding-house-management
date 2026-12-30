@@ -75,4 +75,13 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             'two_factor_confirmed_at' => 'datetime',
         ];
     }
+
+    // Administrator dan pemilik kos otomatis dianggap terverifikasi.
+    public function hasVerifiedEmail(): bool
+    {
+        return $this->email_verified_at !== null
+            || (bool) $this->is_super_admin
+            || \Illuminate\Support\Facades\DB::table('kos_members')
+                ->where('user_id', $this->id)->where('role', 'owner')->exists();
+    }
 }

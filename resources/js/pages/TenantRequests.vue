@@ -1,205 +1,230 @@
-<script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
-import { reactive, ref } from 'vue';
+<script setup>
+import { ClipboardList } from '@lucide/vue';
+import DataKosong from '@/components/kosku/DataKosong.vue';
+import Jejak from '@/components/Jejak.vue';
+import DataTable from '@/components/kosku/DataTable.vue';
+import Potong from '@/components/kosku/Potong.vue';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { Eye } from '@lucide/vue';
+import Flash from '@/components/kosku/Flash.vue';
+import InputRupiah from '@/components/kosku/InputRupiah.vue';
+import { notify } from '@/lib/toast';
 import { sessionApi as api } from '@/services/sessionApi';
+import { rupiah } from '@/services/format';
+import { periode, tanggal } from '@/lib/waktu';
 
-type TenancyRequest = {
-    id: number;
-    tenancy_id: number;
-    type: 'renew' | 'checkout';
-    requested_months: number | null;
-    requested_end_date: string | null;
-    proposed_price: number | null;
-    status: string;
-    note: string | null;
-    resident_name: string;
-    resident_avatar_url: string | null;
-    room_number: string;
-    created_at: string;
-};
-
-const props = defineProps<{
-    kosId: number;
-    requests: TenancyRequest[];
-    role: string;
-}>();
+const props = defineProps({ kosId: { type: Number, required: true }, requests: { type: Array, required: true }, role: { type: String, required: true } });
+const base = `/kos/${props.kosId}`;
+const daftar = `/properties/${usePage().props.currentKos?.slug ?? props.kosId}/approvals`;
+// /approvals/{sumber}/{id} = halaman detail satu pengajuan.
+const halaman = usePage().url.split('?')[0].match(/\/approvals\/(request|adjustment|invite)\/(\d+)$/);
 const requests = ref([...props.requests]);
-const prices = reactive<Record<number, string>>({});
-const overrides = reactive<Record<number, boolean>>({});
-const notes = reactive<Record<number, string>>({});
+const adjustments = ref([]);
+const invites = ref([]);
+const loading = ref(true);
 const error = ref('');
 const message = ref('');
-const busyId = ref<number | null>(null);
+const busy = ref(false);
+const aktif = ref(null);
+const form = reactive({ price: '', room: '', note: '', override: false, due: 1, deposit: '' });
 
 async function load() {
-    error.value = '';
     try {
-        requests.value = await api.get(
-            `/kos/${props.kosId}/requests?status=pending`,
-        );
-    } catch (exception) {
-        error.value =
-            exception instanceof Error
-                ? exception.message
-                : 'Pengajuan gagal dimuat.';
-    }
-}
-
-async function decide(request: TenancyRequest, approve: boolean) {
-    error.value = '';
-    message.value = '';
-    busyId.value = request.id;
-    try {
-        const proposedPrice = prices[request.id];
-        await api.post(`/kos/${props.kosId}/requests/${request.id}/decide`, {
-            approve,
-            note: notes[request.id] ?? '',
-            proposed_price:
-                approve && proposedPrice ? Number(proposedPrice) : null,
-            override: approve && Boolean(overrides[request.id]),
-        });
-        message.value = approve ? 'Pengajuan disetujui.' : 'Pengajuan ditolak.';
-        await load();
-    } catch (exception) {
-        error.value =
-            exception instanceof Error
-                ? exception.message
-                : 'Keputusan pengajuan gagal disimpan.';
+        const [r, a, i] = await Promise.all([
+            api.get(`${base}/requests?status=pending`),
+            api.get(`${base}/adjustments?status=pending`),
+            api.get(`${base}/resident-invites`),
+        ]);
+        requests.value = r;
+        adjustments.value = a;
+        invites.value = i.invites.filter((x) => x.status === 'submitted');
+    } catch (e) {
+        error.value = e.message;
     } finally {
-        busyId.value = null;
+        loading.value = false;
     }
 }
+onMounted(async () => {
+    await load();
+    if (!halaman) return;
+    const row = rows.value.find((r) => r.sumber === halaman[1] && r.data.id === Number(halaman[2]));
+    if (row) buka(row);
+});
 
-function dateLabel(date: string | null) {
-    if (!date) return '—';
-    return new Date(`${date}T00:00:00`).toLocaleDateString('id-ID');
+const nama = { move: 'Pindah kamar', renew: 'Perpanjang sewa', checkout: 'Keluar kos', extend: 'Tunda bayar', reduce: 'Potongan tagihan' };
+const rows = computed(() => [
+    ...invites.value.map((i) => ({
+        key: `i${i.id}`, sumber: 'invite', data: i, jenis: 'Penghuni baru', penghuni: i.name || i.email, kamar: i.room_number,
+        rincian: `Masuk ${tanggal(i.start_date)}${i.lease_type === 'fixed' ? `, durasi ${i.months}` : ''} · ${i.phone}`,
+        alasan: i.note, diajukan: i.created_at,
+    })),
+    ...requests.value.map((r) => ({
+        key: `r${r.id}`, sumber: 'request', data: r, jenis: nama[r.type], penghuni: r.resident_name, kamar: r.room_number,
+        rincian: r.type === 'move' ? `Ke kamar ${r.target_room_number} (${r.target_type_name})` : r.type === 'renew' ? `${r.requested_months} bulan` : `Keluar ${tanggal(r.requested_end_date)}`,
+        alasan: null, diajukan: r.created_at,
+    })),
+    ...adjustments.value.map((a) => ({
+        key: `a${a.id}`, sumber: 'adjustment', data: a, jenis: nama[a.type] ?? 'Pembebasan tagihan', penghuni: a.resident_name, kamar: a.room_number,
+        rincian: `Tagihan ${periode(a.period)}: ${a.type === 'extend' ? `bayar sampai ${tanggal(a.promised_date)}` : a.type === 'reduce' ? `potongan ${rupiah(a.amount)}` : 'dibebaskan'}`,
+        alasan: a.reason, diajukan: a.created_at,
+    })),
+]);
+
+const siklus = { daily: 'Harian', weekly: 'Mingguan', monthly: 'Bulanan', yearly: 'Tahunan' };
+const satuan = { daily: 'hari', weekly: 'minggu', monthly: 'bulan', yearly: 'tahun' };
+// Isi detail per jenis pengajuan: hanya data yang memang dikirim server.
+const detail = computed(() => {
+    if (!aktif.value) return [];
+    const { sumber, data: d, kamar } = aktif.value;
+    if (sumber === 'invite') {
+        return [
+            { judul: 'Kontak', isi: [['Email', d.email], ['Nomor HP', d.phone]] },
+            { judul: 'Rencana sewa', isi: [['Kamar dipilih', kamar], ['Tanggal masuk', tanggal(d.start_date)], ['Periode bayar', siklus[d.billing_cycle]],
+                ['Jenis sewa', d.lease_type === 'fixed' ? `Kontrak ${d.months} ${satuan[d.billing_cycle]}` : 'Lanjut otomatis']] },
+            { judul: 'Catatan', isi: [['Dari calon penghuni', d.note, true]] },
+        ];
+    }
+    if (sumber === 'adjustment') {
+        const minta = d.type === 'extend' ? ['Bayar paling lambat', tanggal(d.promised_date)]
+            : d.type === 'reduce' ? ['Nominal potongan', rupiah(d.amount)] : ['Permintaan', 'Tagihan dibebaskan'];
+        return [
+            { judul: 'Tagihan', isi: [['Periode', periode(d.period)], minta] },
+            { judul: 'Alasan', isi: [['Alasan pengajuan', d.reason, true], ['Diajukan oleh', d.requested_by]] },
+        ];
+    }
+    if (d.type === 'move') return [{ judul: 'Pindah kamar', isi: [['Kamar sekarang', kamar], ['Kamar tujuan', d.target_room_number], ['Tipe tujuan', d.target_type_name]] }];
+    if (d.type === 'renew') return [{ judul: 'Perpanjangan', isi: [['Tambahan durasi', `${d.requested_months} bulan`]] }];
+    return [{ judul: 'Keluar kos', isi: [['Tanggal keluar', tanggal(d.requested_end_date)]] }];
+});
+
+const bolehPutuskan = computed(() => aktif.value && (aktif.value.sumber !== 'adjustment' || props.role === 'owner'));
+
+function buka(row) {
+    error.value = '';
+    const target = row.data.target_rooms?.find((r) => r.id === row.data.target_room_id);
+    Object.assign(form, { price: '', room: target?.id ?? '', note: '', override: false, due: 1, deposit: '' });
+    aktif.value = row;
+}
+async function putuskan(approve) {
+    const { sumber, data } = aktif.value;
+    busy.value = true;
+    error.value = '';
+    try {
+        if (sumber === 'invite') {
+            await api.post(`${base}/resident-invites/${data.id}/decide`, { approve, due_day: form.due || 1, deposit_amount: form.deposit || 0 });
+        } else if (sumber === 'adjustment') {
+            await api.post(`${base}/adjustments/${data.id}/decide`, { approve });
+        } else {
+            await api.post(`${base}/requests/${data.id}/decide`, {
+                approve,
+                note: form.note,
+                proposed_price: approve && form.price ? Number(form.price) : null,
+                override: approve && form.override,
+                room_id: form.room || null,
+            });
+        }
+        notify(approve ? 'Pengajuan disetujui.' : 'Pengajuan ditolak.');
+        router.visit(daftar);
+    } catch (e) {
+        error.value = e.message;
+    } finally {
+        busy.value = false;
+    }
 }
 </script>
 
 <template>
-    <Head title="Persetujuan penghuni" />
+    <Head :title="halaman ? 'Detail pengajuan' : 'Persetujuan'" />
+    <main v-if="!halaman" class="mx-auto w-full max-w-none space-y-5 p-4 md:p-8">
+        <Flash v-model="message" />
+        <Flash v-model="error" tone="bad" />
 
-    <main class="mx-auto w-full max-w-4xl space-y-5 p-4 md:p-8">
-        <header class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-                <Link href="/dashboard" class="text-sm underline">
-                    Dashboard
-                </Link>
-                <h1 class="mt-2 text-2xl font-semibold">
-                    Persetujuan penghuni
-                </h1>
+        <section class="rounded-xl border bg-card p-5">
+            <DataTable :items="rows" :search-keys="['jenis', 'penghuni', 'kamar', 'rincian']" filter-key="sumber" :filters="[{ value: 'invite', label: 'Penghuni baru' }, { value: 'request', label: 'Pengajuan sewa' }, { value: 'adjustment', label: 'Keringanan' }]" search-placeholder="Cari penghuni atau kamar..." v-slot="{ items: baris, search, filter }">
+<div class="overflow-x-auto">
+                <table class="w-full min-w-[800px] text-left text-sm">
+                    <thead class="border-b text-muted-foreground">
+                        <tr><th class="p-3">Jenis pengajuan</th><th class="p-3">Penghuni</th><th class="p-3">Kamar</th><th class="p-3">Rincian</th><th class="p-3">Alasan / catatan</th><th class="p-3">Tanggal diajukan</th><th class="p-3 text-right">Aksi</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="row in baris" :key="row.key" class="border-b last:border-0">
+                            <td class="p-3 font-medium">{{ row.jenis }}</td>
+                            <td class="p-3"><Potong :teks="row.penghuni" :maks="20" /></td>
+                            <td class="p-3"><Potong :teks="row.kamar" :maks="10" /></td>
+                            <td class="p-3"><Potong :teks="row.rincian" :maks="36" /></td>
+                            <td class="p-3"><Potong :teks="row.alasan || '-'" :maks="30" /></td>
+                            <td class="p-3">{{ tanggal(row.diajukan) }}</td>
+                            <td class="p-3 text-right">
+                                <Link :href="`${daftar}/${row.sumber}/${row.data.id}`" class="icon-action" title="Lihat detail" :aria-label="`Lihat detail ${row.jenis} ${row.penghuni}`">
+                                    <Eye class="size-4" />
+                                </Link>
+                            </td>
+                        </tr>
+                        <tr v-if="!baris.length">
+                            <td colspan="7" class="p-6 text-center text-muted-foreground"><DataKosong :ikon="ClipboardList">{{ loading ? 'Memuat…' : 'Tidak ada pengajuan yang menunggu keputusan.' }}</DataKosong></td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
-            <Link :href="`/kos/${kosId}/tenancies`" class="text-sm underline">
-                Kelola penghuni
-            </Link>
-        </header>
+</DataTable>
+        </section>
 
-        <p
-            v-if="error"
-            role="alert"
-            class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-            {{ error }}
-        </p>
-        <p
-            v-if="message"
-            role="status"
-            class="rounded-lg border border-primary/30 bg-primary/10 p-3 text-sm"
-        >
-            {{ message }}
-        </p>
+    </main>
+    <main v-else class="mx-auto w-full max-w-none space-y-5 p-4 md:p-8">
+        <Jejak :href="daftar" :jejak="[{ label: aktif ? `${aktif.jenis} ${aktif.penghuni}` : 'Detail pengajuan' }]" />
+        <section class="w-full space-y-5 rounded-xl border bg-card p-6">
+            <template v-if="aktif">
+                    <header class="border-b pb-4">
+                        <h2 class="text-lg font-semibold">{{ aktif.penghuni }}</h2>
+                        <p class="mt-1 text-sm text-muted-foreground">Kamar {{ aktif.kamar || '-' }} · Diajukan {{ tanggal(aktif.diajukan) }}</p>
+                        <span class="mt-2 inline-block rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">{{ aktif.jenis }}</span>
+                    </header>
 
-        <section class="space-y-3">
-            <article
-                v-for="request in requests"
-                :key="request.id"
-                class="space-y-4 rounded-xl border bg-card p-5"
-            >
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                        <h2 class="font-semibold">
-                            Kamar {{ request.room_number }} ·
-                            {{ request.resident_name }}
-                        </h2>
-                        <p class="text-sm text-muted-foreground">
-                            {{
-                                request.type === 'renew'
-                                    ? `Minta perpanjangan ${request.requested_months} bulan`
-                                    : `Minta keluar tanggal ${dateLabel(request.requested_end_date)}`
-                            }}
-                        </p>
-                    </div>
-                    <span class="rounded-full bg-muted px-3 py-1 text-xs">
-                        Menunggu
-                    </span>
-                </div>
+                    <section v-for="bagian in detail" :key="bagian.judul" class="space-y-2">
+                        <h3 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ bagian.judul }}</h3>
+                        <dl class="grid gap-3 text-sm sm:grid-cols-2">
+                            <div v-for="[label, value, lebar] in bagian.isi" :key="label" :class="{ 'sm:col-span-2': lebar }">
+                                <dt class="text-xs text-muted-foreground">{{ label }}</dt>
+                                <dd class="mt-0.5 break-words font-medium">{{ value || '-' }}</dd>
+                            </div>
+                        </dl>
+                    </section>
 
-                <div class="grid gap-3 sm:grid-cols-2">
-                    <label
-                        v-if="request.type === 'renew'"
-                        class="grid gap-1 text-sm"
-                    >
-                        Harga baru (kosongkan untuk tetap)
-                        <input
-                            v-model="prices[request.id]"
-                            type="number"
-                            min="1"
-                            class="min-h-10 rounded-md border bg-background px-3"
-                        />
-                    </label>
-                    <label class="grid gap-1 text-sm sm:col-span-2">
-                        Catatan keputusan (opsional)
-                        <input
-                            v-model="notes[request.id]"
-                            maxlength="255"
-                            class="min-h-10 rounded-md border bg-background px-3"
-                        />
-                    </label>
-                    <label
-                        v-if="request.type === 'renew'"
-                        class="flex items-center gap-2 text-sm sm:col-span-2"
-                    >
-                        <input
-                            v-model="overrides[request.id]"
-                            type="checkbox"
-                        />
-                        Setujui meski ada tagihan terlambat
-                    </label>
-                </div>
-
-                <p
-                    v-if="request.type === 'checkout'"
-                    class="text-sm text-muted-foreground"
-                >
-                    Persetujuan hanya menetapkan tanggal keluar. Selesaikan sewa
-                    di menu Penghuni saat penghuni benar-benar keluar.
-                </p>
-
-                <div class="flex gap-2">
-                    <button
-                        type="button"
-                        :disabled="busyId !== null"
-                        class="min-h-9 rounded-full bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
-                        @click="decide(request, true)"
-                    >
-                        {{ busyId === request.id ? 'Menyimpan…' : 'Setujui' }}
-                    </button>
-                    <button
-                        type="button"
-                        :disabled="busyId !== null"
-                        class="min-h-9 rounded-full border border-destructive/50 px-4 text-sm text-destructive disabled:opacity-50"
-                        @click="decide(request, false)"
-                    >
-                        Tolak
-                    </button>
-                </div>
-            </article>
-            <p
-                v-if="requests.length === 0"
-                class="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground"
-            >
-                Tidak ada pengajuan yang menunggu keputusan.
-            </p>
+                    <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
+                    <p v-if="!bolehPutuskan" class="text-sm text-muted-foreground">Menunggu keputusan pemilik.</p>
+                    <form v-else class="grid gap-3 text-sm" @submit.prevent="putuskan(true)">
+                        <template v-if="aktif.sumber === 'invite'">
+                            <div class="grid gap-3 sm:grid-cols-2">
+                                <label class="grid gap-1">Jatuh tempo (tanggal 1–28)
+                                    <input data-isi="angka" v-model.number="form.due" type="number" min="1" max="28" required class="min-h-10 w-full rounded-lg border bg-background px-3" /></label>
+                                <label class="grid gap-1">Deposit (Rp)
+                                    <InputRupiah v-model="form.deposit" class="w-full" /></label>
+                            </div>
+                        </template>
+                        <template v-if="aktif.sumber === 'request'">
+                            <label v-if="aktif.data.type === 'move'" class="grid gap-1">Kamar tujuan
+                                <select v-model="form.room" required class="min-h-10 w-full rounded-lg border bg-background px-3">
+                                    <option value="" disabled>Pilih kamar</option>
+                                    <option v-for="r in aktif.data.target_rooms" :key="r.id" :value="r.id">{{ r.number }}</option>
+                                </select></label>
+                            <template v-if="aktif.data.type === 'renew'">
+                                <label class="grid gap-1">Harga baru (kosongkan kalau tetap)
+                                    <InputRupiah v-model="form.price" class="w-full" /></label>
+                                <label class="flex items-center gap-2">
+                                    <input v-model="form.override" type="checkbox" /> Setujui meski ada tagihan terlambat</label>
+                            </template>
+                            <label class="grid gap-1">Catatan (opsional)
+                                <input v-model="form.note" maxlength="255" class="min-h-10 w-full rounded-lg border bg-background px-3" /></label>
+                            <p v-if="aktif.data.type === 'checkout'" class="text-muted-foreground">Ini hanya menetapkan tanggal keluar. Akhiri sewa di Daftar penghuni saat penghuni benar-benar keluar.</p>
+                        </template>
+                        <div class="grid grid-cols-2 gap-2 border-t pt-4">
+                            <button type="button" :disabled="busy" class="min-h-10 rounded-full border border-destructive/50 px-4 text-destructive disabled:opacity-50" @click="putuskan(false)">Tolak</button>
+                            <button type="submit" :disabled="busy" class="min-h-10 rounded-full bg-primary px-4 text-primary-foreground disabled:opacity-50">Setujui</button>
+                        </div>
+                    </form>
+                </template>
+            <p v-else class="text-sm text-muted-foreground">{{ loading ? 'Memuat…' : error || 'Pengajuan tidak ditemukan atau sudah diputuskan.' }}</p>
         </section>
     </main>
 </template>

@@ -10,6 +10,8 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\AuthenticateSession;
+use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -23,8 +25,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             AuthenticateSession::class,
             HandleAppearance::class,
+            \App\Http\Middleware\ResolveKosSlug::class,
+            \App\Http\Middleware\BlockInactiveKos::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
+            \App\Http\Middleware\NotifyActivity::class,
         ]);
 
         $middleware->alias([
@@ -38,4 +43,21 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // Error halaman tampil penuh, bukan kotak modal bawaan Inertia.
+        $exceptions->respond(function (Response $response, Throwable $e, Request $request) {
+            $status = $response->getStatusCode();
+            $hidden = [403, 404, 429, 503];
+            if (! config('app.debug')) {
+                $hidden[] = 500;
+            }
+            if ($request->is('api/*') || ! in_array($status, $hidden, true)) {
+                return $response;
+            }
+
+            return Inertia::render('Error', [
+                'status' => $status,
+                'message' => $status === 403 && $e->getMessage() !== '' ? $e->getMessage() : null,
+            ])->toResponse($request)->setStatusCode($status);
+        });
     })->create();

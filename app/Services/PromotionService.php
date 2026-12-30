@@ -19,8 +19,20 @@ class PromotionService
         $this->authorizeOwner($kosId, $user);
         $history = $this->promotionRows($kosId, 50);
 
+        $used = DB::table('kos_promotions')
+            ->where('kos_id', $kosId)
+            ->whereIn('status', ['pending', 'approved'])
+            ->whereNotNull('package_id')
+            ->pluck('package_id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+
         return [
-            'settings' => $this->settingsData(),
+            'packages' => array_map(
+                static fn (array $package): array => $package + ['bought' => in_array($package['id'], $used, true)],
+                (new PromotionPackageService)->all(activeOnly: true),
+            ),
+            'methods' => array_values(array_filter($this->methods(), static fn (array $method): bool => $method['is_active'])),
             'promotion' => $history[0] ?? null,
             'history' => $history,
             'metrics' => $this->analytics($kosId),
@@ -37,7 +49,8 @@ class PromotionService
         return [
             'promotions' => $this->promotionRows(),
             'metrics' => $this->analytics(0),
-            'settings' => $this->settingsData(),
+            'packages' => (new PromotionPackageService)->all(),
+            'methods' => $this->methods(),
         ];
     }
 
@@ -71,20 +84,40 @@ class PromotionService
         return $this->settingsData();
     }
 
-    public function updatePaymentInstructions(User $admin, string $instructions): void
+    public function updateMethod(User $admin, string $code, array $data): void
     {
         $this->authorizeAdmin($admin);
-        $instructions = trim($instructions);
-        abort_unless($instructions !== '', 422, 'Instruksi pembayaran wajib diisi.');
-
-        $settingsExist = DB::table('kos_promotion_settings')->where('id', 1)->exists();
-        abort_unless($settingsExist, 500, 'Pengaturan promosi belum tersedia.');
-        DB::table('kos_promotion_settings')
-            ->where('id', 1)
-            ->update(['payment_instructions' => $instructions, 'updated_at' => now()]);
+        abort_unless(DB::table('kos_promotion_methods')->where('code', $code)->exists(), 404, 'Metode pembayaran tidak ditemukan.');
+        DB::table('kos_promotion_methods')->where('code', $code)->update($data);
     }
 
-    public function submit(int $kosId, User $user, UploadedFile $proof, NotificationService $notifications): int
+    public function updateLogo(User $admin, string $code, UploadedFile $logo): void
+    {
+        $this->authorizeAdmin($admin);
+        abort_unless(DB::table('kos_promotion_methods')->where('code', $code)->exists(), 404, 'Metode pembayaran tidak ditemukan.');
+        $logo->move(public_path('images/payment'), "{$code}.png");
+    }
+
+    private function methods(): array
+    {
+        return DB::table('kos_promotion_methods')
+            ->orderBy('position')
+            ->get()
+            ->map(static fn (\stdClass $method): array => [
+                'code' => $method->code,
+                'name' => $method->name,
+                'kind' => $method->kind,
+                'account_number' => (string) $method->account_number,
+                'account_name' => (string) $method->account_name,
+                'is_active' => (bool) $method->is_active,
+                'logo' => is_file($logo = public_path("images/payment/{$method->code}.png"))
+                    ? "/images/payment/{$method->code}.png?v=".filemtime($logo)
+                    : null,
+            ])
+            ->all();
+    }
+
+    public function submit(int $kosId, User $user, UploadedFile $proof, string $methodCode, int $packageId, NotificationService $notifications): int
     {
         $this->authorizeOwner($kosId, $user);
         $extension = match (strtolower((string) $proof->getMimeType())) {
@@ -105,7 +138,7 @@ class PromotionService
         $persisted = false;
 
         try {
-            $promotionId = DB::transaction(function () use ($kosId, $user, $file, $notifications): int {
+            $promotionId = DB::transaction(function () use ($kosId, $user, $file, $methodCode, $packageId, $notifications): int {
                 $kos = DB::table('kos')
                     ->where('id', $kosId)
                     ->lockForUpdate()
@@ -118,16 +151,27 @@ class PromotionService
                 );
                 $this->authorizeOwner($kosId, $user);
 
-                $settings = DB::table('kos_promotion_settings')
-                    ->where('id', 1)
+                $package = DB::table('kos_promotion_packages')
+                    ->where('id', $packageId)
+                    ->where('is_active', true)
                     ->lockForUpdate()
-                    ->first(['price', 'duration_days', 'payment_instructions']);
-                abort_if($settings === null, 500, 'Pengaturan promosi belum tersedia.');
-                abort_unless(
-                    trim((string) $settings->payment_instructions) !== '',
+                    ->first(['price', 'duration_days']);
+                abort_if($package === null, 409, 'Paket promosi sudah tidak tersedia.');
+                abort_if(
+                    DB::table('kos_promotions')
+                        ->where('kos_id', $kosId)
+                        ->where('package_id', $packageId)
+                        ->whereIn('status', ['pending', 'approved'])
+                        ->exists(),
                     409,
-                    'Instruksi pembayaran promosi belum disiapkan admin platform.',
+                    'Paket ini sudah pernah dibeli untuk kos ini.',
                 );
+                $method = DB::table('kos_promotion_methods')
+                    ->where('code', $methodCode)
+                    ->where('is_active', true)
+                    ->lockForUpdate()
+                    ->first();
+                abort_if($method === null, 409, 'Metode pembayaran sedang tidak tersedia. Pilih metode lain.');
 
                 $alreadyPendingOrActive = DB::table('kos_promotions')
                     ->where('kos_id', $kosId)
@@ -135,7 +179,9 @@ class PromotionService
                         $query->where('status', 'pending')
                             ->orWhere(function ($active): void {
                                 $active->where('status', 'approved')
-                                    ->where('expires_at', '>', now());
+                                    ->where(function ($running): void {
+                                        $running->where('expires_at', '>', now())->orWhereNotNull('paused_at');
+                                    });
                             });
                     })
                     ->exists();
@@ -148,11 +194,18 @@ class PromotionService
                 $promotionId = (int) DB::table('kos_promotions')->insertGetId([
                     'kos_id' => $kosId,
                     'owner_id' => $user->id,
-                    'amount' => (int) $settings->price,
-                    'duration_days' => (int) $settings->duration_days,
+                    'package_id' => $packageId,
+                    'amount' => (int) $package->price,
+                    'duration_days' => (int) $package->duration_days,
                     'proof_file' => $file,
                     'status' => 'pending',
                     'created_at' => now(),
+                ]);
+                DB::table('kos_promotion_payments')->insert([
+                    'promotion_id' => $promotionId,
+                    'name' => $method->name,
+                    'account_number' => $method->account_number,
+                    'account_name' => $method->account_name,
                 ]);
                 $notifications->notifySuperAdmins(
                     'Bukti pembayaran promosi baru',
@@ -228,6 +281,47 @@ class PromotionService
         });
     }
 
+    public function pause(int $promotionId, User $admin, bool $paused, NotificationService $notifications): void
+    {
+        $this->authorizeAdmin($admin);
+
+        DB::transaction(function () use ($promotionId, $paused, $notifications): void {
+            $promotion = DB::table('kos_promotions')->where('id', $promotionId)->lockForUpdate()->first();
+            abort_if($promotion === null, 404, 'Promosi tidak ditemukan.');
+            abort_unless($promotion->status === 'approved', 409, 'Hanya promosi yang disetujui yang bisa diubah.');
+
+            if ($paused) {
+                abort_unless(
+                    $promotion->paused_at === null && Carbon::parse($promotion->expires_at)->isFuture(),
+                    409,
+                    'Promosi ini tidak sedang berjalan.',
+                );
+                $update = ['paused_at' => now()];
+            } else {
+                abort_if($promotion->paused_at === null, 409, 'Promosi ini tidak sedang dinonaktifkan.');
+                // Sisa masa tayang dikembalikan penuh.
+                $seconds = (int) abs(Carbon::parse($promotion->paused_at)->diffInSeconds(now()));
+                $update = ['paused_at' => null, 'expires_at' => Carbon::parse($promotion->expires_at)->addSeconds($seconds)];
+            }
+            DB::table('kos_promotions')->where('id', $promotionId)->update($update);
+
+            $members = DB::table('kos_members')
+                ->where('kos_id', $promotion->kos_id)
+                ->whereIn('role', ['owner', 'manager'])
+                ->pluck('user_id');
+            foreach ($members as $userId) {
+                $notifications->notifyUser(
+                    (int) $userId,
+                    (int) $promotion->kos_id,
+                    'request',
+                    $paused ? 'Promosi dinonaktifkan admin' : 'Promosi diaktifkan lagi',
+                    $paused ? 'Promosi kos dihentikan sementara oleh admin.' : 'Promosi kos kembali tayang.',
+                    '/kos/'.(int) $promotion->kos_id.'/dashboard',
+                );
+            }
+        });
+    }
+
     public function proofPath(int $promotionId, User $admin): string
     {
         $this->authorizeAdmin($admin);
@@ -254,13 +348,12 @@ class PromotionService
     {
         $settings = DB::table('kos_promotion_settings')
             ->where('id', 1)
-            ->first(['price', 'duration_days', 'payment_instructions']);
+            ->first(['price', 'duration_days']);
         abort_if($settings === null, 500, 'Pengaturan promosi belum tersedia.');
 
         return [
             'price' => (int) $settings->price,
             'duration_days' => (int) $settings->duration_days,
-            'payment_instructions' => (string) $settings->payment_instructions,
         ];
     }
 
@@ -288,11 +381,15 @@ class PromotionService
             $query->limit($limit);
         }
 
-        return $query->get([
+        return $query->leftJoin('kos_promotion_packages as package', 'package.id', '=', 'promotion.package_id')
+            ->leftJoin('kos_promotion_payments as payment', 'payment.promotion_id', '=', 'promotion.id')->get([
+            'payment.name as method_name',
+            'payment.account_number as method_number',
             'promotion.id',
             'promotion.kos_id',
             'kos.name as kos_name',
             'owner.name as owner_name',
+            'owner.avatar_file as owner_avatar_file',
             'owner.email as owner_email',
             'promotion.amount',
             'promotion.duration_days',
@@ -302,20 +399,26 @@ class PromotionService
             'promotion.created_at',
             'promotion.decided_at',
             'promotion.expires_at',
+            'promotion.starts_at',
+            'promotion.paused_at',
+            'package.title as package_title',
             'event_stats.views',
             'event_stats.clicks',
             'event_stats.today_views',
             'event_stats.today_clicks',
         ])->map(static function (\stdClass $promotion): array {
             $active = $promotion->status === 'approved'
+                && $promotion->paused_at === null
                 && $promotion->expires_at !== null
                 && Carbon::parse((string) $promotion->expires_at)->isFuture();
 
             return [
                 'id' => (int) $promotion->id,
+                'method' => $promotion->method_name === null ? null : $promotion->method_name.' · '.$promotion->method_number,
                 'kos_id' => (int) $promotion->kos_id,
                 'kos_name' => $promotion->kos_name,
                 'owner_name' => $promotion->owner_name,
+                'owner_avatar_url' => preg_match('/\A[a-f0-9]{32}\.(?:jpg|png|webp)\z/', (string) ($promotion->owner_avatar_file)) === 1 ? '/api/public/avatars/'.$promotion->owner_avatar_file : null,
                 'owner_email' => $promotion->owner_email,
                 'amount' => (int) $promotion->amount,
                 'duration_days' => (int) $promotion->duration_days,
@@ -326,6 +429,9 @@ class PromotionService
                 'decided_at' => $promotion->decided_at === null ? null : (string) $promotion->decided_at,
                 'expires_at' => $promotion->expires_at === null ? null : (string) $promotion->expires_at,
                 'is_active' => $active,
+                'is_paused' => $promotion->status === 'approved' && $promotion->paused_at !== null,
+                'package_title' => $promotion->package_title,
+                'starts_at' => $promotion->starts_at === null ? null : (string) $promotion->starts_at,
                 'views' => (int) ($promotion->views ?? 0),
                 'clicks' => (int) ($promotion->clicks ?? 0),
                 'today_views' => (int) ($promotion->today_views ?? 0),
@@ -347,7 +453,7 @@ class PromotionService
             ->selectRaw("SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending")
             ->selectRaw("SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved")
             ->selectRaw("SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected")
-            ->selectRaw("SUM(CASE WHEN status = 'approved' AND expires_at > ? THEN 1 ELSE 0 END) as active", [now()])
+            ->selectRaw("SUM(CASE WHEN status = 'approved' AND expires_at > ? AND paused_at IS NULL THEN 1 ELSE 0 END) as active", [now()])
             ->first();
 
         $events = DB::table('kos_promotion_events as promotion_event')

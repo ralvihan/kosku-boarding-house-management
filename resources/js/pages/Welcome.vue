@@ -1,8 +1,14 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { Head, Link, usePage } from '@inertiajs/vue3';
+import { MapPinOff, SearchX } from '@lucide/vue';
+import DataKosong from '@/components/kosku/DataKosong.vue';
+import BannerKosong from '@/components/kosku/BannerKosong.vue';
+import { ArrowRight, ChevronLeft, ChevronRight, RotateCcw } from '@lucide/vue';
+import { computed, nextTick, watch, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { api } from '@/services/publicApi';
+import { posisi } from '@/services/lokasi';
 import KosCard from '@/components/kosku/KosCard.vue';
+import PublicFooter from '@/components/kosku/PublicFooter.vue';
 import PublicNavbar from '@/components/kosku/PublicNavbar.vue';
 
 const u = (id, w = 1000) =>
@@ -27,7 +33,6 @@ const IMG = {
 const hideBroken = (e) => {
     e.target.style.display = 'none';
 };
-// kos yang belum punya foto memakai 3 foto stok sampai pemilik mengunggah foto aslinya
 const stockPhotos = (k) =>
     [0, 1, 2].map((j) => IMG.cards[(k.id + j) % IMG.cards.length]);
 
@@ -49,11 +54,20 @@ function logoFor(campus) {
 
 const inertiaPage = usePage();
 const publicNavLinks = [
-    { to: '/#tentang', label: 'Tentang' },
-    { to: '/#rekomendasi', label: 'Kos' },
-    { to: '/#langkah', label: 'Cara kerja' },
+    { to: '/about', label: 'Tentang' },
+    { to: '/recommendations', label: 'Kos' },
+    { to: '/how-it-works', label: 'Cara kerja' },
+    { to: '/faq', label: 'FAQ' },
 ];
 const root = ref(null);
+
+function scrollToSection() {
+    const id = inertiaPage.url.split('?')[0].slice(1);
+    nextTick(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }));
+}
+
+onMounted(scrollToSection);
+watch(() => inertiaPage.url, scrollToSection);
 const featuredKosList = ref([]);
 const nearbyKosList = ref([]);
 const registeredKosCount = ref(null);
@@ -69,6 +83,83 @@ const error = ref('');
 const page = ref(0);
 const perPage = 3;
 
+const allKos = ref([]);
+const gender = ref('');
+const city = ref('');
+const maxPrice = ref('');
+const minRating = ref('');
+const onlyAvailable = ref(false);
+const sort = ref('');
+const shown = ref(6);
+
+const cariOnly = computed(() => inertiaPage.url.split('?')[0] === '/search');
+const awal = new URLSearchParams(inertiaPage.url.split('?')[1] ?? '');
+search.value = awal.get('q') ?? '';
+city.value = awal.get('city') ?? '';
+gender.value = awal.get('type') ?? '';
+maxPrice.value = awal.get('price') ?? '';
+minRating.value = awal.get('rating') ?? '';
+campusId.value = Number(awal.get('campus')) || '';
+sort.value = awal.get('sort') ?? '';
+onlyAvailable.value = awal.get('available') === '1';
+
+const cariUrl = computed(() => {
+    const params = new URLSearchParams();
+    const isi = {
+        q: search.value.trim(),
+        city: city.value,
+        type: gender.value,
+        price: maxPrice.value,
+        rating: minRating.value,
+        campus: campusId.value,
+        sort: sort.value,
+        available: onlyAvailable.value ? '1' : '',
+    };
+    Object.entries(isi).forEach(([key, value]) => value && params.set(key, String(value)));
+    const query = params.toString();
+    return query ? `/search?${query}` : '/search';
+});
+watch(cariUrl, (url) => {
+    if (cariOnly.value) router.replace({ url, preserveState: true, preserveScroll: true });
+});
+
+const cities = computed(() => [...new Set(allKos.value.map((k) => k.city).filter(Boolean))].sort());
+const results = computed(() => {
+    const words = search.value.trim().toLowerCase();
+    const list = allKos.value.filter(
+        (k) =>
+            (!words || [k.name, k.address, k.district, k.city].some((v) => String(v ?? '').toLowerCase().includes(words))) &&
+            (!gender.value || k.gender_type === gender.value) &&
+            (!city.value || k.city === city.value) &&
+            (!maxPrice.value || (k.min_price > 0 && k.min_price <= Number(maxPrice.value))) &&
+            (!minRating.value || k.rating >= Number(minRating.value)) &&
+            (!onlyAvailable.value || k.available_rooms > 0),
+    );
+    if (sort.value === 'price') list.sort((a, b) => a.min_price - b.min_price);
+    if (sort.value === 'rating') list.sort((a, b) => b.rating - a.rating);
+    if (sort.value === 'reviews') list.sort((a, b) => b.review_count - a.review_count);
+    return list;
+});
+watch([search, gender, city, maxPrice, minRating, onlyAvailable, sort, campusId], () => (shown.value = 6));
+
+async function loadAll() {
+    try {
+        allKos.value = await api.get(`/public/kos${campusId.value ? `?campus_id=${campusId.value}` : ''}`);
+        if (!campusId.value) registeredKosCount.value = allKos.value.length;
+    } catch (e) {
+        error.value = e.message;
+    }
+}
+
+function resetFilters() {
+    search.value = gender.value = city.value = maxPrice.value = minRating.value = sort.value = '';
+    onlyAvailable.value = false;
+    if (campusId.value) {
+        campusId.value = '';
+        loadAll();
+    }
+}
+
 const pageCount = computed(() =>
     Math.max(1, Math.ceil(featuredKosList.value.length / perPage)),
 );
@@ -78,25 +169,16 @@ const visibleKos = computed(() =>
         page.value * perPage + perPage,
     ),
 );
+const RADIUS_KM = 5;
 const nearbyKos = computed(() =>
-    nearbyKosList.value.filter((k) => k.distance_km != null).slice(0, 3),
+    nearbyKosList.value.filter((k) => k.distance_km != null && k.distance_km <= RADIUS_KM).slice(0, 3),
 );
-function queryString() {
-    const params = new URLSearchParams();
-    if (search.value.trim()) params.set('q', search.value.trim());
-    if (campusId.value) params.set('campus_id', campusId.value);
-    return params.toString();
-}
-
 async function load() {
     loading.value = true;
     error.value = '';
     page.value = 0;
     try {
-        const query = queryString();
-        featuredKosList.value = await api.get(
-            `/public/kos/featured${query ? `?${query}` : ''}`,
-        );
+        featuredKosList.value = await api.get('/public/kos/featured');
     } catch (e) {
         error.value = e.message;
     } finally {
@@ -119,6 +201,7 @@ function requestLocation() {
                 latitude: coords.latitude,
                 longitude: coords.longitude,
             };
+            posisi.value = location.value;
             locationLoading.value = false;
             await loadNearby();
         },
@@ -198,12 +281,7 @@ onMounted(async () => {
         error.value = e.message;
     }
     await load();
-    try {
-        const registeredKos = await api.get('/public/kos');
-        registeredKosCount.value = registeredKos.length;
-    } catch (e) {
-        error.value = e.message;
-    }
+    await loadAll();
     requestLocation();
 });
 
@@ -217,7 +295,7 @@ onBeforeUnmount(() => {
     <main ref="root" class="lp">
         <PublicNavbar :links="publicNavLinks" />
 
-        <section id="tentang" class="lp-hero">
+        <section v-if="!cariOnly" id="about" class="lp-hero">
             <div class="lp-hero-media" aria-hidden="true">
                 <img :src="IMG.hero" alt="" @error="hideBroken" />
             </div>
@@ -230,10 +308,10 @@ onBeforeUnmount(() => {
                 <small>Cari kos tanpa ribet</small>
                 <h1>Temukan Kos Impianmu, Dekat Kampus!</h1>
                 <div class="lp-hero-cta">
-                    <a href="#pencarian" class="lp-cta">Cari Kos Sekarang</a>
+                    <Link href="/find" class="lp-cta" preserve-state preserve-scroll>Cari Kos Sekarang</Link>
                 </div>
             </div>
-            <a href="#pilihan" class="lp-know">
+            <Link href="/recommendations" class="lp-know" preserve-state preserve-scroll>
                 <strong
                     >Lihat Lebih
                     <svg
@@ -263,10 +341,10 @@ onBeforeUnmount(() => {
                         per satu.
                     </p>
                 </div>
-            </a>
+            </Link>
         </section>
 
-        <section class="lp-partners rv">
+        <section v-if="!cariOnly" class="lp-partners rv">
             <div class="lp-follow">
                 <span>Follow</span>
                 <div class="lp-socials">
@@ -384,63 +462,86 @@ onBeforeUnmount(() => {
             </span>
         </section>
 
-        <section id="pencarian" class="lp-search rv">
+        <Link v-if="cariOnly" href="/find" class="back-link lp-back"><ChevronLeft class="size-4" aria-hidden="true" />Kembali</Link>
+
+        <section id="find" class="lp-search" :class="{ rv: !cariOnly }">
             <div class="lp-search-head">
                 <h2>Cari kos yang cocok</h2>
-                <p>
-                    Cari berdasarkan nama atau alamat, lalu filter sesuai
-                    kampus.
-                </p>
+                <p>Cari nama atau alamat kos, saring sesuai kebutuhan, lalu baca ulasannya.</p>
             </div>
-            <form @submit.prevent="load">
+            <form @submit.prevent>
+                <div class="lp-bar-top">
+                    <label class="lp-field"
+                        ><span>Kata kunci</span
+                        ><input v-model="search" type="search" placeholder="Nama kos, alamat, atau kota"
+                    /></label>
+                    <label class="lp-check"><input v-model="onlyAvailable" type="checkbox" /> Masih ada kamar</label>
+                    <button type="button" class="lp-ghost lp-reset" aria-label="Reset filter" title="Reset filter" @click="resetFilters"><RotateCcw class="size-4" aria-hidden="true" /></button>
+                </div>
                 <label class="lp-field"
-                    ><span>Kata kunci</span
-                    ><input
-                        v-model="search"
-                        placeholder="Nama kos, alamat, atau kota"
-                /></label>
+                    ><span>Kota</span>
+                    <select v-model="city">
+                        <option value="">Semua kota</option>
+                        <option v-for="name in cities" :key="name" :value="name">{{ name }}</option>
+                    </select></label>
+                <label class="lp-field"
+                    ><span>Tipe kos</span>
+                    <select v-model="gender">
+                        <option value="">Semua tipe</option>
+                        <option value="putra">Putra</option>
+                        <option value="putri">Putri</option>
+                        <option value="campur">Campur</option>
+                    </select></label>
+                <label class="lp-field"
+                    ><span>Harga maksimal</span>
+                    <select v-model="maxPrice">
+                        <option value="">Semua harga</option>
+                        <option value="1000000">Rp1.000.000</option>
+                        <option value="1500000">Rp1.500.000</option>
+                        <option value="2000000">Rp2.000.000</option>
+                        <option value="3000000">Rp3.000.000</option>
+                    </select></label>
+                <label class="lp-field"
+                    ><span>Rating minimal</span>
+                    <select v-model="minRating">
+                        <option value="">Semua rating</option>
+                        <option value="3">3 ke atas</option>
+                        <option value="4">4 ke atas</option>
+                        <option value="4.5">4,5 ke atas</option>
+                    </select></label>
                 <label class="lp-field"
                     ><span>Dekat kampus</span>
-                    <select v-model="campusId" @change="load">
+                    <select v-model="campusId" @change="loadAll">
                         <option value="">Semua kampus</option>
-                        <option
-                            v-for="campus in campuses"
-                            :key="campus.id"
-                            :value="campus.id"
-                        >
+                        <option v-for="campus in campuses" :key="campus.id" :value="campus.id">
                             {{ campus.name }}, {{ campus.city }}
                         </option>
-                    </select>
-                </label>
-                <div class="lp-actions">
-                    <button
-                        type="button"
-                        class="lp-ghost"
-                        :class="{ on: location }"
-                        @click="requestLocation"
-                    >
-                        <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="currentColor"
-                        >
-                            <path
-                                d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"
-                            />
-                        </svg>
-                        {{ location ? 'Lokasi aktif' : 'Kos dekat saya' }}
-                    </button>
-                    <button class="lp-cta">Cari kos</button>
-                </div>
+                    </select></label>
+                <label class="lp-field"
+                    ><span>Urutkan</span>
+                    <select v-model="sort">
+                        <option value="">Paling sesuai</option>
+                        <option value="price">Harga termurah</option>
+                        <option value="rating">Rating tertinggi</option>
+                        <option value="reviews">Ulasan terbanyak</option>
+                    </select></label>
             </form>
+            <p class="lp-note">{{ results.length }} kos ditemukan</p>
+            <div class="lp-cards lp-results">
+                <div v-for="(k, i) in results.slice(0, cariOnly ? shown : 6)" :key="k.id" class="lp-result">
+                    <KosCard :kos="k" :index="i" :fallback="stockPhotos(k)" :distance="distanceLabel(k)" />
+                </div>
+                <div v-if="!results.length" class="lp-empty"><DataKosong :ikon="SearchX">Tidak ada kos yang sesuai. Coba ubah kata kunci atau filter.</DataKosong></div>
+            </div>
+            <button v-if="cariOnly && results.length > shown" type="button" class="lp-ghost" @click="shown += 6">Tampilkan lebih banyak</button>
+            <Link v-else-if="!cariOnly && results.length > 6" :href="cariUrl" class="lp-ghost lp-all">Lihat semua {{ results.length }} kos</Link>
             <p v-if="location" class="lp-note">
                 Jarak dihitung dari lokasi perangkatmu.
             </p>
             <p v-if="error" class="err">{{ error }}</p>
         </section>
 
-        <section id="rekomendasi" class="lp-section">
+        <section v-if="!cariOnly" id="recommendations" class="lp-section">
             <div class="lp-head rv">
                 <div>
                     <h2>Rekomendasi terdekat</h2>
@@ -480,17 +581,14 @@ onBeforeUnmount(() => {
                     Izinkan akses lokasi browser untuk melihat kos di sekitar
                     kamu.
                 </p>
-                <p
+                <div
                     v-else-if="location && !nearbyKos.length && !locationError"
                     class="lp-empty"
-                >
-                    Belum ada kos terdaftar dengan koordinat di sekitar lokasi
-                    kamu.
-                </p>
+                ><DataKosong :ikon="MapPinOff">Belum ada kos terdaftar di dekat lokasi kamu.</DataKosong></div>
             </div>
         </section>
 
-        <section id="populer" class="lp-section">
+        <section v-if="!cariOnly" id="popular" class="lp-section">
             <div class="lp-head rv">
                 <div>
                     <h2>Pilihan KosKu</h2>
@@ -498,20 +596,29 @@ onBeforeUnmount(() => {
                         {{
                             loading
                                 ? 'Memuat kos...'
-                                : `${featuredKosList.length} kos pilihan sesuai pencarian dan filter`
+                                : `${featuredKosList.length} kos pilihan`
                         }}
                     </p>
                 </div>
-                <div class="lp-arrows">
-                    <button aria-label="Sebelumnya" @click="turn(-1)">‹</button
+                <div v-if="pageCount > 1" class="lp-arrows">
+                    <button aria-label="Sebelumnya" @click="turn(-1)"><ChevronLeft class="mx-auto size-5" aria-hidden="true" /></button
                     ><button
-                        class="dark"
+                        class="utama"
                         aria-label="Berikutnya"
                         @click="turn(1)"
-                    >
-                        ›
-                    </button>
+                    ><ChevronRight class="mx-auto size-5" aria-hidden="true" /></button>
                 </div>
+            </div>
+            <div v-if="visibleKos.some((k) => k.ad)" class="mb-5 flex snap-x gap-4 overflow-x-auto">
+                <Link v-for="k in visibleKos.filter((x) => x.ad)" :key="`ad${k.id}`" :href="`/k/${k.slug}`" class="relative flex aspect-[3/1] w-full max-w-xl shrink-0 snap-start items-end overflow-hidden rounded-3xl bg-[#1c1917] text-white">
+                    <img v-if="k.ad.banner_url" :src="k.ad.banner_url" alt="" class="absolute inset-0 size-full object-cover" />
+                    <BannerKosong v-else class="absolute inset-0" />
+                    <span class="relative w-full bg-gradient-to-t from-black/80 to-transparent p-4">
+                        <span class="text-xs font-semibold uppercase">Iklan · {{ k.name }}</span>
+                        <strong class="block text-lg">{{ k.ad.title }}</strong>
+                        <span class="line-clamp-1 text-sm text-white/80">{{ k.ad.description }}</span>
+                    </span>
+                </Link>
             </div>
             <div class="lp-cards">
                 <KosCard
@@ -524,9 +631,7 @@ onBeforeUnmount(() => {
                 />
                 <p v-if="!loading && !featuredKosList.length" class="lp-empty">
                     {{
-                        search.trim() || campusId
-                            ? 'Belum ada Pilihan KosKu yang sesuai pencarian. Coba kata kunci atau kampus lain.'
-                            : 'Pilihan KosKu akan segera hadir.'
+                        'Pilihan KosKu akan segera hadir.'
                     }}
                 </p>
             </div>
@@ -543,7 +648,7 @@ onBeforeUnmount(() => {
             </div>
         </section>
 
-        <section id="langkah" class="lp-section lp-flow">
+        <section v-if="!cariOnly" id="how-it-works" class="lp-section lp-flow">
             <h2 class="rv">Cari Kos Semudah Ini!</h2>
             <p class="rv" style="--d: 0.08s">
                 Tiga langkah dari mencari sampai mulai tinggal.
@@ -636,7 +741,7 @@ onBeforeUnmount(() => {
                             langsung dari halaman kos.
                         </p>
                     </div>
-                    <a href="#populer">LIHAT KOS ›</a>
+                    <Link href="/popular" preserve-state preserve-scroll>LIHAT KOS ›</Link>
                 </div>
                 <div class="lp-flow-card rv" style="--d: 0.25s">
                     <svg
@@ -685,7 +790,7 @@ onBeforeUnmount(() => {
             </div>
         </section>
 
-        <section class="lp-section lp-big">
+        <section v-if="!cariOnly" class="lp-section lp-big">
             <div class="lp-big-photo rv">
                 <img :src="IMG.big" alt="" loading="lazy" @error="hideBroken" />
             </div>
@@ -711,25 +816,18 @@ onBeforeUnmount(() => {
                 href="/dashboard"
                 class="lp-wide rv"
                 style="--d: 0.2s"
-                >Buka dashboard <span>→</span></Link
+                >Buka dashboard <span><ArrowRight class="inline size-[1em] align-[-0.125em]" aria-hidden="true" /></span></Link
             >
             <Link v-else href="/register" class="lp-wide rv" style="--d: 0.2s"
-                >Buat akun sekarang <span>→</span></Link
+                >Buat akun sekarang <span><ArrowRight class="inline size-[1em] align-[-0.125em]" aria-hidden="true" /></span></Link
             >
         </section>
 
-        <footer class="lp-foot">
-            <span>© KosKu</span
-            ><Link v-if="inertiaPage.props.auth.user" href="/dashboard"
-                >Dashboard</Link
-            ><Link v-else href="/login">Login</Link>
-        </footer>
+        <PublicFooter />
     </main>
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&display=swap');
-
 .lp {
     --accent: #d9623b;
     --ink: #1d1b19;
@@ -760,15 +858,14 @@ onBeforeUnmount(() => {
             transparent 60%
         ),
         #d9623b;
-    max-width: 1320px;
-    margin: 0 auto;
+    max-width: none;
+    margin: 0;
     padding: 24px clamp(16px, 2.2vw, 34px) 32px;
     background: #fff;
     color: var(--ink);
     box-shadow: 0 0 0 100vmax #fff;
     clip-path: inset(0 -100vmax);
-    font-family:
-        'Inter Tight', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-family: var(--font-sans);
 }
 .lp a {
     text-decoration: none;
@@ -1156,7 +1253,7 @@ onBeforeUnmount(() => {
 }
 .lp-search form {
     display: grid;
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 14px;
     align-items: end;
 }
@@ -1176,7 +1273,7 @@ onBeforeUnmount(() => {
     padding: 0 20px;
     border: 1px solid var(--line);
     border-radius: 999px;
-    background: #fff;
+    background-color: #fff;
     color: var(--ink);
     font: inherit;
     font-size: 0.86rem;
@@ -1191,13 +1288,12 @@ onBeforeUnmount(() => {
     color: #a7a29c;
 }
 .lp .lp-field select {
-    appearance: none;
-    -webkit-appearance: none;
-    padding-right: 44px;
     cursor: pointer;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%237a7570' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 18px center;
+}
+.lp .lp-field select option:hover,
+.lp .lp-field select option:focus-visible,
+.lp .lp-field select option:checked {
+    background: #f1efec;
 }
 .lp .lp-field input:focus,
 .lp .lp-field select:focus {
@@ -1242,6 +1338,53 @@ onBeforeUnmount(() => {
     padding: 0 28px;
     white-space: nowrap;
 }
+.lp-bar-top {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 14px;
+    align-items: end;
+}
+.lp-reset {
+    width: 48px;
+    padding: 0;
+}
+.lp-check {
+    display: flex;
+    box-sizing: border-box;
+    height: 48px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 18px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #fff;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.lp-check input {
+    accent-color: var(--accent);
+}
+.lp-results {
+    margin: 14px 0;
+}
+.lp-result {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+.lp-all {
+    display: inline-flex;
+    align-items: center;
+}
+.lp-back {
+    margin: 0 0 14px;
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
 .lp-note {
     margin: 12px 0 0;
     color: var(--muted);
@@ -1259,7 +1402,7 @@ onBeforeUnmount(() => {
 .lp-section {
     padding: 64px 0 0;
 }
-#populer.lp-section {
+#popular.lp-section {
     padding-top: 34px;
 }
 .lp-head {
@@ -1298,7 +1441,7 @@ onBeforeUnmount(() => {
 .lp-arrows button:hover {
     transform: scale(1.06);
 }
-.lp-arrows .dark {
+.lp-arrows .utama {
     background: var(--ink);
     color: #fff;
 }
@@ -1538,16 +1681,6 @@ onBeforeUnmount(() => {
     font-weight: 600;
 }
 
-.lp-foot {
-    display: flex;
-    justify-content: space-between;
-    margin-top: 48px;
-    padding-top: 18px;
-    border-top: 1px solid var(--line);
-    color: var(--muted);
-    font-size: 0.8rem;
-}
-
 .lp-cta,
 .lp-ghost,
 .lp-hero-copy small,
@@ -1662,5 +1795,24 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 620px) {
+}
+@media (max-width: 720px) {
+    .lp .lp-search form {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .lp-bar-top {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .lp-bar-top .lp-field {
+        grid-column: 1 / -1;
+    }
+}
+.lp {
+    padding-inline: 16px;
+}
+@media (min-width: 768px) {
+    .lp {
+        padding-inline: 32px;
+    }
 }
 </style>

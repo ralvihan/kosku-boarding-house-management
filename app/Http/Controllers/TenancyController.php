@@ -8,6 +8,7 @@ use App\Services\RoomManagementService;
 use App\Services\TenancyRequestService;
 use App\Services\TenancyService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
@@ -24,29 +25,30 @@ class TenancyController extends Controller
     ): InertiaResponse {
         $user = $this->user($request);
 
+        // Satu halaman untuk semua peran; penghuni hanya menerima data direktori.
+        $role = DB::table('kos_members')
+            ->where('kos_id', $kosId)
+            ->where('user_id', $user->id)
+            ->value('role');
+        if ($role === 'resident') {
+            return Inertia::render('Residents', [
+                'kosId' => $kosId,
+                'residents' => $tenancies->residents($kosId, $user),
+            ]);
+        }
+
         return Inertia::render('Tenancies', [
             'kosId' => $kosId,
             'tenancies' => $tenancies->list($kosId, $user),
             'rooms' => $rooms->rooms($kosId, $user),
-            'canViewDirectory' => DB::table('kos_members')
-                ->where('kos_id', $kosId)
-                ->where('user_id', $user->id)
-                ->value('role') === 'owner',
         ]);
     }
 
-    public function residentsPage(Request $request, int $kosId, TenancyService $tenancies): InertiaResponse
+    public function residentsPage(int $kosId): RedirectResponse
     {
-        $user = $this->user($request);
+        $slug = DB::table('kos')->where('id', $kosId)->value('slug');
 
-        return Inertia::render('Residents', [
-            'kosId' => $kosId,
-            'residents' => $tenancies->residents($kosId, $user),
-            'role' => DB::table('kos_members')
-                ->where('kos_id', $kosId)
-                ->where('user_id', $user->id)
-                ->value('role'),
-        ]);
+        return redirect('/kos/'.($slug ?: $kosId).'/tenancies');
     }
 
     public function myTenancyPage(
@@ -64,6 +66,13 @@ class TenancyController extends Controller
             'invoices' => $billing->invoices($kosId, $user),
             'payments' => $billing->myPayments($kosId, $user),
             'requests' => $requests->myRequests($kosId, $user),
+            'roomType' => DB::table('tenancies as t')
+                ->join('rooms as r', 'r.id', '=', 't.room_id')
+                ->join('room_types as rt', 'rt.id', '=', 'r.room_type_id')
+                ->where('t.kos_id', $kosId)
+                ->where('t.user_id', $user->id)
+                ->where('t.status', 'active')
+                ->value('rt.name'),
         ]);
     }
 
@@ -87,6 +96,7 @@ class TenancyController extends Controller
             'resident_email' => ['required', 'email', 'max:255'],
             'start_date' => ['required', 'date_format:Y-m-d'],
             'lease_type' => ['required', 'in:monthly,fixed'],
+            'billing_cycle' => ['sometimes', 'in:daily,weekly,monthly,yearly'],
             'months' => ['required', 'integer', 'min:0', 'max:60'],
             'due_day' => ['required', 'integer', 'between:1,28'],
             'monthly_price' => ['nullable', 'integer', 'min:1'],
@@ -103,6 +113,7 @@ class TenancyController extends Controller
             (int) $input['due_day'],
             isset($input['monthly_price']) ? (int) $input['monthly_price'] : null,
             (int) $input['deposit_amount'],
+            (string) ($input['billing_cycle'] ?? 'monthly'),
         );
 
         return response()->json(['data' => ['id' => $id]], 201);

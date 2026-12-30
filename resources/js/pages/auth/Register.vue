@@ -34,7 +34,7 @@ defineOptions({
         <div class="grid gap-5">
             <div class="grid gap-2">
                 <Label for="name">Nama</Label>
-                <Input
+                <Input data-isi="huruf"
                     id="name"
                     type="text"
                     required
@@ -63,7 +63,7 @@ defineOptions({
 
             <div class="grid gap-2">
                 <Label for="phone">No. HP (opsional)</Label>
-                <Input
+                <Input data-isi="telepon"
                     id="phone"
                     type="tel"
                     :tabindex="3"
@@ -121,3 +121,4 @@ defineOptions({
         </div>
     </Form>
 </template>
+

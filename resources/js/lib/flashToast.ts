@@ -1,16 +1,11 @@
 import { router } from '@inertiajs/vue3';
-import { toast } from 'vue-sonner';
+import { notify } from '@/lib/toast';
 import type { FlashToast } from '@/types/ui';
 
 export function initializeFlashToast(): void {
     router.on('flash', (event) => {
-        const flash = (event as CustomEvent).detail?.flash;
-        const data = flash?.toast as FlashToast | undefined;
-
-        if (!data) {
-            return;
-        }
-
-        toast[data.type](data.message);
+        const data = (event as CustomEvent).detail?.flash?.toast as FlashToast | undefined;
+        if (!data) return;
+        notify(data.message, data.type === 'error' ? 'bad' : data.type === 'warning' ? 'warn' : 'good');
     });
 }

@@ -40,11 +40,17 @@ class RoomManagementController extends Controller
             'name' => ['required', 'string', 'max:100'],
             'price_monthly' => ['required', 'integer', 'min:1'],
             'size_m2' => ['nullable', 'numeric', 'between:0,999.9'],
+            'price_daily' => ['nullable', 'integer', 'min:1'],
+            'price_weekly' => ['nullable', 'integer', 'min:1'],
+            'price_yearly' => ['nullable', 'integer', 'min:1'],
         ]);
         $input = [
             'name' => $input['name'],
             'price_monthly' => (int) $input['price_monthly'],
             'size_m2' => isset($input['size_m2']) ? (float) $input['size_m2'] : null,
+            'price_daily' => $input['price_daily'] ?? null,
+            'price_weekly' => $input['price_weekly'] ?? null,
+            'price_yearly' => $input['price_yearly'] ?? null,
         ];
         $id = $rooms->createRoomType($kosId, $this->user($request), $input);
 
@@ -57,11 +63,17 @@ class RoomManagementController extends Controller
             'name' => ['required', 'string', 'max:100'],
             'price_monthly' => ['required', 'integer', 'min:1'],
             'size_m2' => ['nullable', 'numeric', 'between:0,999.9'],
+            'price_daily' => ['nullable', 'integer', 'min:1'],
+            'price_weekly' => ['nullable', 'integer', 'min:1'],
+            'price_yearly' => ['nullable', 'integer', 'min:1'],
         ]);
         $input = [
             'name' => $input['name'],
             'price_monthly' => (int) $input['price_monthly'],
             'size_m2' => isset($input['size_m2']) ? (float) $input['size_m2'] : null,
+            'price_daily' => $input['price_daily'] ?? null,
+            'price_weekly' => $input['price_weekly'] ?? null,
+            'price_yearly' => $input['price_yearly'] ?? null,
         ];
         $rooms->updateRoomType($kosId, $typeId, $this->user($request), $input);
 

@@ -15,6 +15,7 @@ return new class extends Migration
         Schema::create('notifications', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('user_id');
+            $table->unsignedBigInteger('actor_id')->nullable();
             $table->unsignedBigInteger('kos_id')->nullable();
             $table->string('type', 30);
             $table->string('title', 190);

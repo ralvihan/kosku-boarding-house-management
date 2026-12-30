@@ -14,38 +14,6 @@ class KosRegistrationService
      */
     public function memberships(User $user): array
     {
-        $unread = DB::table('notifications as notification')
-            ->selectRaw('COALESCE(SUM(notification.qty), 0)')
-            ->whereColumn('notification.user_id', 'km.user_id')
-            ->whereColumn('notification.kos_id', 'k.id')
-            ->where('notification.is_read', false)
-            ->whereIn('notification.type', ['chat', 'announcement']);
-        $pendingInvoices = DB::table('invoices as invoice')
-            ->whereColumn('invoice.kos_id', 'k.id')
-            ->whereIn('invoice.status', ['unpaid', 'pending_verification', 'partial'])
-            ->whereRaw(
-                'invoice.amount - COALESCE((SELECT SUM(adjustment.amount) FROM invoice_adjustments adjustment WHERE adjustment.invoice_id = invoice.id AND adjustment.status = ? AND adjustment.type IN (?, ?)), 0) - COALESCE((SELECT SUM(payment.amount) FROM payments payment WHERE payment.invoice_id = invoice.id AND payment.status = ?), 0) > 0',
-                ['approved', 'reduce', 'waive', 'confirmed'],
-            )
-            ->where(function ($query): void {
-                $query->where('invoice.status', 'partial')
-                    ->orWhereRaw('COALESCE(invoice.promised_date, invoice.due_date) < ?', [now()->toDateString()]);
-            })
-            ->whereExists(function ($tenancy): void {
-                $tenancy->selectRaw('1')
-                    ->from('tenancies')
-                    ->whereColumn('tenancies.id', 'invoice.tenancy_id')
-                    ->whereColumn('tenancies.kos_id', 'invoice.kos_id')
-                    ->where('tenancies.status', 'active');
-            })
-            ->whereNotExists(function ($payment): void {
-                $payment->selectRaw('1')
-                    ->from('payments')
-                    ->whereColumn('payments.invoice_id', 'invoice.id')
-                    ->whereColumn('payments.kos_id', 'invoice.kos_id')
-                    ->where('payments.status', 'pending');
-            });
-
         return DB::table('kos_members as km')
             ->join('kos as k', 'k.id', '=', 'km.kos_id')
             ->where('km.user_id', $user->id)
@@ -59,38 +27,33 @@ class KosRegistrationService
                             ->where('t.status', 'active');
                     });
             })
+            ->where(function ($query): void {
+                $query->where('k.status', '!=', 'inactive')->orWhere('km.role', 'resident');
+            })
             ->orderBy('k.name')
-            ->select(['k.id', 'k.name', 'k.city', 'k.status', 'km.role'])
-            ->selectSub($unread, 'unread_alerts')
-            ->selectSub(DB::table('payments as payment')
-                ->selectRaw('COUNT(*)')
-                ->whereColumn('payment.kos_id', 'k.id')
-                ->where('payment.status', 'pending'), 'pending_payments')
-            ->selectSub(DB::table('invoice_adjustments as adjustment')
-                ->selectRaw('COUNT(*)')
-                ->whereColumn('adjustment.kos_id', 'k.id')
-                ->where('adjustment.status', 'pending'), 'pending_adjustments')
-            ->selectSub(DB::table('tenancy_requests as request')
-                ->selectRaw('COUNT(*)')
-                ->whereColumn('request.kos_id', 'k.id')
-                ->where('request.status', 'pending'), 'pending_requests')
-            ->selectSub($pendingInvoices->selectRaw('COUNT(*)'), 'pending_invoices')
+            ->select(['k.id', 'k.name', 'k.city', 'k.district', 'k.status', 'k.deactivation_requested_at', 'k.gender_type', 'km.role'])
+            ->selectSub(DB::table('rooms')->selectRaw('COUNT(*)')->whereColumn('rooms.kos_id', 'k.id')->where('rooms.status', 'occupied'), 'occupied_count')
+            ->selectSub(DB::table('rooms')->selectRaw('COUNT(*)')->whereColumn('rooms.kos_id', 'k.id'), 'rooms_count')
+            ->selectSub(DB::table('kos_photos')->select('file_name')->whereColumn('kos_photos.kos_id', 'k.id')
+                ->orderBy('sort_order')->orderBy('id')->limit(1), 'photo_file')
+            ->selectSub(DB::table('kos_photos')->select('url')->whereColumn('kos_photos.kos_id', 'k.id')
+                ->orderBy('sort_order')->orderBy('id')->limit(1), 'photo_link')
             ->get()
-            ->map(static function (\stdClass $membership): array {
-                $staff = in_array($membership->role, ['owner', 'manager'], true);
-
+            ->map(static function (\stdClass $membership) use ($user): array {
                 return [
                     'id' => (int) $membership->id,
                     'name' => $membership->name,
                     'city' => $membership->city,
-                    'status' => $membership->status,
+                    'district' => $membership->district,
+                    'rooms_count' => (int) $membership->rooms_count,
+                    'occupied_count' => (int) $membership->occupied_count,
+                    'gender_type' => $membership->gender_type,
+                    'photo_url' => $membership->photo_file
+                        ? '/api/public/kos-photos/'.$membership->photo_file
+                        : $membership->photo_link,
+                    'status' => $membership->deactivation_requested_at && $membership->role === 'owner' ? 'deactivation' : $membership->status,
                     'role' => $membership->role,
-                    'alert_count' => (int) $membership->unread_alerts + ($staff
-                        ? (int) $membership->pending_payments
-                            + (int) $membership->pending_adjustments
-                            + (int) $membership->pending_requests
-                            + (int) $membership->pending_invoices
-                        : 0),
+                    'alert_count' => array_sum(app(KosBadgeService::class)->counts((int) $membership->id, $user->id, $membership->role)),
                 ];
             })
             ->all();
@@ -141,6 +104,7 @@ class KosRegistrationService
                 'kr.applicant_id',
                 'u.name as applicant',
                 'u.email',
+                'u.avatar_file',
                 'kr.created_at',
             ])
             ->map(static fn (\stdClass $request): array => [
@@ -157,6 +121,7 @@ class KosRegistrationService
                 'applicant_id' => (int) $request->applicant_id,
                 'applicant' => $request->applicant,
                 'email' => $request->email,
+                'applicant_avatar_url' => preg_match('/\A[a-f0-9]{32}\.(?:jpg|png|webp)\z/', (string) $request->avatar_file) === 1 ? '/api/public/avatars/'.$request->avatar_file : null,
                 'created_at' => $request->created_at,
             ])
             ->all();
@@ -192,15 +157,18 @@ class KosRegistrationService
                 'k.latitude',
                 'k.longitude',
                 'k.status',
+                'k.deactivation_requested_at',
                 'k.is_listed',
                 'k.created_at',
             ])
             ->selectRaw('COALESCE(owner.name, applicant.name, \'\') as contact_name')
+            ->selectRaw('CASE WHEN owner.id IS NULL THEN applicant.avatar_file ELSE owner.avatar_file END as contact_avatar_file')
             ->selectRaw('COALESCE(owner.email, applicant.email, \'\') as contact_email')
             ->selectRaw(
                 "EXISTS(SELECT 1 FROM kos_promotions promotion
                     WHERE promotion.kos_id = k.id
                       AND promotion.status = 'approved'
+                      AND promotion.paused_at IS NULL
                       AND promotion.expires_at > ?) as is_featured",
                 [now()],
             )
@@ -218,13 +186,172 @@ class KosRegistrationService
                 'latitude' => $kos->latitude === null ? null : (float) $kos->latitude,
                 'longitude' => $kos->longitude === null ? null : (float) $kos->longitude,
                 'status' => $kos->status,
+                'deactivation_requested_at' => $kos->deactivation_requested_at,
                 'is_listed' => (bool) $kos->is_listed,
                 'is_featured' => (bool) $kos->is_featured,
                 'contact_name' => $kos->contact_name,
+                'contact_avatar_url' => preg_match('/\A[a-f0-9]{32}\.(?:jpg|png|webp)\z/', (string) ($kos->contact_avatar_file)) === 1 ? '/api/public/avatars/'.$kos->contact_avatar_file : null,
                 'contact_email' => $kos->contact_email,
                 'created_at' => (string) $kos->created_at,
             ])
             ->all();
+    }
+
+    /**
+     * Data publik dan pengelolaan saja. Pendapatan, tagihan, dan data penghuni sengaja tidak diambil.
+     *
+     * @return array<string, mixed>
+     */
+    public function platformKosDetail(int $kosId): array
+    {
+        $kos = DB::table('kos')->where('id', $kosId)->first();
+        abort_if($kos === null, 404, 'Kos tidak ditemukan.');
+        $request = DB::table('kos_registration_requests as r')
+            ->join('users as u', 'u.id', '=', 'r.applicant_id')
+            ->where('r.kos_id', $kosId)
+            ->orderByDesc('r.id')
+            ->first(['r.id as request_id', 'r.status as request_status', 'u.name', 'u.email', 'u.phone', 'r.review_note', 'r.created_at', 'r.reviewed_at']);
+        $list = static fn (?string $json): array => json_decode((string) $json, true) ?: [];
+
+        return [
+            'id' => (int) $kos->id,
+            'name' => $kos->name,
+            'slug' => $kos->slug,
+            'status' => $kos->status,
+            'status_note' => $kos->status_note,
+            'deactivation_requested_at' => $kos->deactivation_requested_at,
+            'deactivation_reason' => $kos->deactivation_reason,
+            'is_listed' => (bool) $kos->is_listed,
+            'gender_type' => $kos->gender_type,
+            'description' => $kos->description,
+            'address' => $kos->address,
+            'village' => $kos->village,
+            'district' => $kos->district,
+            'city' => $kos->city,
+            'postal_code' => $kos->postal_code,
+            'contact_phone' => $kos->contact_phone,
+            'latitude' => $kos->latitude === null ? null : (float) $kos->latitude,
+            'longitude' => $kos->longitude === null ? null : (float) $kos->longitude,
+            'facilities' => $list($kos->facilities),
+            'rules' => array_values(array_filter(array_map('trim', explode("\n", (string) $kos->rules)))),
+            'rental_periods' => $list($kos->rental_periods) ?: ['monthly'],
+            'created_at' => (string) $kos->created_at,
+            'applicant' => $request === null ? null : (array) $request,
+            'members' => DB::table('kos_members as m')
+                ->join('users as u', 'u.id', '=', 'm.user_id')
+                ->where('m.kos_id', $kosId)
+                ->whereIn('m.role', ['owner', 'manager'])
+                ->orderByRaw("CASE m.role WHEN 'owner' THEN 0 ELSE 1 END")
+                ->get(['u.id', 'u.name', 'u.email', 'u.phone', 'm.role'])
+                ->all(),
+            'photos' => DB::table('kos_photos')->where('kos_id', $kosId)->orderBy('sort_order')->orderBy('id')
+                ->get(['id', 'file_name', 'url'])
+                ->map(fn ($photo) => [
+                    'id' => (int) $photo->id,
+                    'url' => $photo->file_name ? '/api/public/kos-photos/'.$photo->file_name : (string) $photo->url,
+                ])->all(),
+            'room_types' => DB::table('room_types as t')->where('t.kos_id', $kosId)->orderBy('t.price_monthly')
+                ->select(['t.id', 't.name', 't.size_m2', 't.price_daily', 't.price_weekly', 't.price_monthly', 't.price_yearly'])
+                ->selectSub(DB::table('rooms')->selectRaw('COUNT(*)')->whereColumn('rooms.room_type_id', 't.id'), 'rooms')
+                ->selectSub(DB::table('rooms')->selectRaw('COUNT(*)')->whereColumn('rooms.room_type_id', 't.id')->where('rooms.status', 'occupied'), 'occupied')
+                ->get()->all(),
+        ];
+    }
+
+    public function setKosStatus(int $kosId, string $status, ?string $note): void
+    {
+        $from = match ($status) {
+            'suspended' => ['verified'],
+            'inactive' => ['verified', 'suspended'],
+            default => ['suspended', 'inactive'],
+        };
+        $updated = DB::table('kos')->where('id', $kosId)->whereIn('status', $from)->update([
+            'status' => $status,
+            'status_note' => $status === 'verified' ? null : $note,
+            ...($status === 'suspended' ? ['suspended_at' => now()] : []),
+            'deactivation_requested_at' => null,
+            'deactivation_reason' => null,
+            'is_listed' => $status === 'verified',
+            'updated_at' => now(),
+        ]);
+        abort_if($updated === 0, 409, 'Status kos sudah berubah. Muat ulang halaman.');
+    }
+
+    public function requestDeactivation(int $kosId, User $user, string $reason): void
+    {
+        $this->authorizeOwner($kosId, $user);
+        $updated = DB::table('kos')->where('id', $kosId)->whereIn('status', ['verified', 'suspended'])->whereNull('deactivation_requested_at')->update([
+            'deactivation_requested_at' => now(),
+            'deactivation_reason' => $reason,
+            'updated_at' => now(),
+        ]);
+        abort_if($updated === 0, 409, 'Kos ini tidak bisa diajukan nonaktif atau sudah diajukan.');
+    }
+
+    public function cancelDeactivation(int $kosId, User $user): void
+    {
+        $this->authorizeOwner($kosId, $user);
+        $this->clearDeactivation($kosId);
+    }
+
+    public function decideDeactivation(int $kosId, bool $approve): void
+    {
+        if (! $approve) {
+            $this->clearDeactivation($kosId);
+
+            return;
+        }
+
+        $reason = DB::table('kos')->where('id', $kosId)->whereNotNull('deactivation_requested_at')->value('deactivation_reason');
+        abort_if($reason === null, 409, 'Pengajuan nonaktif sudah tidak ada. Muat ulang halaman.');
+        $this->setKosStatus($kosId, 'inactive', $reason);
+    }
+
+    public function deactivationCount(): int
+    {
+        return DB::table('kos')->whereNotNull('deactivation_requested_at')->count();
+    }
+
+    private function clearDeactivation(int $kosId): void
+    {
+        $updated = DB::table('kos')->where('id', $kosId)->whereNotNull('deactivation_requested_at')->update([
+            'deactivation_requested_at' => null,
+            'deactivation_reason' => null,
+            'updated_at' => now(),
+        ]);
+        abort_if($updated === 0, 409, 'Pengajuan nonaktif sudah tidak ada. Muat ulang halaman.');
+    }
+
+    /** @return array<string, mixed> */
+    public function platformOverview(): array
+    {
+        $byStatus = DB::table('kos')->selectRaw('status, COUNT(*) as total')->groupBy('status')->pluck('total', 'status');
+        $start = now()->startOfMonth()->subMonths(5);
+        $months = DB::table('kos')->where('created_at', '>=', $start)->pluck('created_at')
+            ->countBy(fn ($date) => substr((string) $date, 0, 7));
+
+        return [
+            'status' => [
+                'verified' => (int) ($byStatus['verified'] ?? 0),
+                'pending' => (int) ($byStatus['pending'] ?? 0),
+                'rejected' => (int) ($byStatus['rejected'] ?? 0),
+                'suspended' => (int) ($byStatus['suspended'] ?? 0),
+                'inactive' => (int) ($byStatus['inactive'] ?? 0),
+            ],
+            'users' => DB::table('users')->count(),
+            'residents' => DB::table('tenancies')->where('status', 'active')->count(),
+            'rooms' => DB::table('rooms')->count(),
+            'rooms_free' => DB::table('rooms')->where('status', 'available')->count(),
+            'pending_promotions' => DB::table('kos_promotions')->where('status', 'pending')->count(),
+            'months' => collect(range(0, 5))->map(function (int $i) use ($start, $months): array {
+                $month = $start->copy()->addMonths($i);
+
+                return ['label' => $month->format('m/Y'), 'total' => (int) ($months[$month->format('Y-m')] ?? 0)];
+            })->all(),
+            'cities' => DB::table('kos')->where('status', 'verified')->selectRaw('city, COUNT(*) as total')
+                ->groupBy('city')->orderByDesc('total')->limit(5)->get()->all(),
+            'latest' => DB::table('kos')->orderByDesc('id')->limit(5)->get(['id', 'name', 'city', 'status'])->all(),
+        ];
     }
 
     public function pendingAdminActionCount(User $admin): int
@@ -232,7 +359,24 @@ class KosRegistrationService
         abort_unless($admin->is_super_admin, 403, 'Akses khusus admin platform.');
 
         return DB::table('kos_registration_requests')->where('status', 'pending')->count()
-            + DB::table('kos_promotions')->where('status', 'pending')->count();
+            + DB::table('kos_promotions')->where('status', 'pending')->count()
+            + $this->openAppealCount()
+            + $this->deactivationCount();
+    }
+
+    public function openAppealCount(): int
+    {
+        $appeals = app(AppealService::class);
+
+        return DB::table('kos_registration_requests')
+            ->whereIn('id', DB::table('kos_appeal_messages')->select('request_id'))
+            ->get()
+            ->filter(static function (\stdClass $request) use ($appeals): bool {
+                $state = $appeals->state($request);
+
+                return $state['open'] && $state['has_messages'];
+            })
+            ->count();
     }
 
     public function decideRegistration(User $admin, int $requestId, bool $approve, ?string $note): void
@@ -313,9 +457,12 @@ class KosRegistrationService
                         'address' => $input['address'],
                         'city' => $input['city'],
                         'district' => $this->nullableText($input['district'] ?? ''),
+                        'village' => $this->nullableText($input['village'] ?? ''),
+                        'postal_code' => $input['postal_code'],
+                        'rental_periods' => json_encode(array_values($input['rental_periods']), JSON_THROW_ON_ERROR),
                         'latitude' => $input['latitude'],
                         'longitude' => $input['longitude'],
-                        'gender_type' => $input['gender_type'] ?? 'campur',
+                        'gender_type' => $input['gender_type'],
                         'rules' => $this->nullableText($input['rules'] ?? ''),
                         'contact_phone' => $this->nullableText($input['contact_phone'] ?? ''),
                         'facilities' => $normalizedFacilities === [] ? null : json_encode($normalizedFacilities, JSON_THROW_ON_ERROR),

@@ -23,9 +23,9 @@ const avatarUrl = computed(() => props.user.avatar_url || props.user.avatar);
 </script>
 
 <template>
-    <Avatar class="h-8 w-8 overflow-hidden rounded-lg">
+    <Avatar class="h-8 w-8 overflow-hidden rounded-full">
         <AvatarImage v-if="showAvatar" :src="avatarUrl!" :alt="user.name" />
-        <AvatarFallback class="rounded-lg text-black dark:text-white">
+        <AvatarFallback class="rounded-full bg-[#d9623b] text-white">
             {{ getInitials(user.name) }}
         </AvatarFallback>
     </Avatar>

@@ -187,10 +187,11 @@ class BillingControllerTest extends TestCase
     {
         [$kosId, $invoiceId, $owner] = $this->createBillingSetup();
         $this->actingAs($owner)
-            ->postJson("/api/kos/{$kosId}/invoices/{$invoiceId}/cash", [
+            ->post("/api/kos/{$kosId}/invoices/{$invoiceId}/cash", [
                 'amount' => 200000,
                 'note' => 'Tunai sebagian',
-            ])
+                'proof' => UploadedFile::fake()->image('bukti.jpg'),
+            ], ['Accept' => 'application/json'])
             ->assertCreated();
         $this->assertDatabaseHas('invoices', ['id' => $invoiceId, 'status' => 'partial']);
 

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { Link, usePage } from '@inertiajs/vue3';
-import { Bell, BookOpen, FolderGit2, LayoutGrid, Shield } from '@lucide/vue';
+import { Link, usePage, router } from '@inertiajs/vue3';
+import { Bell, Building2, CalendarDays, History, LayoutDashboard } from '@lucide/vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppLogo from '@/components/AppLogo.vue';
-import NavFooter from '@/components/NavFooter.vue';
 import NavMain from '@/components/NavMain.vue';
 import NavUser from '@/components/NavUser.vue';
 import {
@@ -14,13 +13,29 @@ import {
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
+    useSidebar,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
+import { unread } from '@/lib/unread';
 import { sessionApi as api } from '@/services/sessionApi';
 import type { NavItem } from '@/types';
 
 const page = usePage();
-const unread = ref(Number(page.props.notificationUnread ?? 0));
+const { setOpen, isMobile } = useSidebar();
+
+// Desktop: buka saat cursor masuk, tutup saat keluar. Mobile tetap pakai hamburger.
+function openOnHover() {
+    if (!isMobile.value) setOpen(true);
+}
+
+function closeOnLeave(event: MouseEvent) {
+    const sidebar = event.currentTarget as HTMLElement;
+    // jangan tutup kalau menu akun lagi kebuka
+    if (!isMobile.value && !sidebar.querySelector('[aria-expanded="true"]')) {
+        setOpen(false);
+    }
+}
+unread.value = Number(page.props.notificationUnread ?? 0);
 const pendingAdminActions = ref(0);
 let unreadPoll: number | undefined;
 let adminPoll: number | undefined;
@@ -37,7 +52,11 @@ watch(
 async function refreshUnread() {
     try {
         const result = await api.get('/me/notifications/unread');
-        unread.value = Number(result.unread);
+        const jumlah = Number(result.unread);
+        if (jumlah === unread.value) return;
+        unread.value = jumlah;
+        // Segarkan juga angka di sidebar dan menu.
+        router.reload({ only: ['kosUnread', 'navUnread', 'notificationUnread'] });
     } catch (error) {
         console.error('Gagal memperbarui jumlah notifikasi.', error);
     }
@@ -55,6 +74,7 @@ async function refreshAdminActions() {
 }
 
 onMounted(() => {
+    if (!isMobile.value) setOpen(false);
     void refreshUnread();
     unreadPoll = window.setInterval(() => void refreshUnread(), 30000);
     if (isPlatformAdmin.value) {
@@ -70,49 +90,49 @@ onBeforeUnmount(() => {
 
 const mainNavItems = computed<NavItem[]>(() => [
     {
-        title: 'Dashboard',
+        title: 'Beranda',
         href: dashboard(),
-        icon: LayoutGrid,
+        icon: Building2,
     },
     {
-        title: unread.value ? `Notifikasi (${unread.value})` : 'Notifikasi',
+        title: 'Kalender',
+        href: '/calendar',
+        icon: CalendarDays,
+    },
+    {
+        title: 'Notifikasi',
+        badge: unread.value,
         href: '/notifications',
         icon: Bell,
     },
+    ...(!isPlatformAdmin.value
+        ? [{ title: 'Riwayat persetujuan', href: '/approval-history', icon: History, badge: Number((page.props.navUnread as any)?.riwayat ?? 0) }]
+        : []),
     ...(isPlatformAdmin.value
         ? [
               {
-                  title: pendingAdminActions.value
-                      ? `Admin platform (${pendingAdminActions.value})`
-                      : 'Admin platform',
-                  href: '/admin/kos-requests',
-                  icon: Shield,
+                  title: 'Dashboard Admin',
+                  badge: pendingAdminActions.value,
+                  href: '/admin/dashboard',
+                  icon: LayoutDashboard,
               },
           ]
         : []),
 ]);
-
-const footerNavItems: NavItem[] = [
-    {
-        title: 'Repository',
-        href: 'https://github.com/laravel/vue-starter-kit',
-        icon: FolderGit2,
-    },
-    {
-        title: 'Documentation',
-        href: 'https://laravel.com/docs/starter-kits#vue',
-        icon: BookOpen,
-    },
-];
 </script>
 
 <template>
-    <Sidebar collapsible="icon" variant="inset">
+    <Sidebar
+        collapsible="icon"
+        variant="sidebar"
+        @mouseenter="openOnHover"
+        @mouseleave="closeOnLeave"
+    >
         <SidebarHeader>
             <SidebarMenu>
                 <SidebarMenuItem>
                     <SidebarMenuButton size="lg" as-child>
-                        <Link :href="dashboard()">
+                        <Link href="/">
                             <AppLogo />
                         </Link>
                     </SidebarMenuButton>
@@ -125,9 +145,9 @@ const footerNavItems: NavItem[] = [
         </SidebarContent>
 
         <SidebarFooter>
-            <NavFooter :items="footerNavItems" />
             <NavUser />
         </SidebarFooter>
     </Sidebar>
     <slot />
 </template>
+

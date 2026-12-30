@@ -138,7 +138,7 @@ class TenancyControllerTest extends TestCase
         $this->actingAs($resident)
             ->getJson("/api/kos/{$kosId}/residents")
             ->assertOk()
-            ->assertJsonPath('data.0.name', 'R***** A*****');
+            ->assertJsonPath('data.0.name', 'Raihan Alvian');
         $this->getJson("/api/kos/{$kosId}/my/tenancy")
             ->assertOk()
             ->assertJsonPath('data.0.directory_hidden', false);
@@ -148,7 +148,14 @@ class TenancyControllerTest extends TestCase
             ->assertNoContent();
         $this->getJson("/api/kos/{$kosId}/residents")
             ->assertOk()
-            ->assertJsonCount(0, 'data');
+            ->assertJsonPath('data.0.name', 'Raihan Alvian');
+
+        $neighbour = User::factory()->create();
+        DB::table('kos_members')->insert(['kos_id' => $kosId, 'user_id' => $neighbour->id, 'role' => 'resident', 'created_at' => now()]);
+        $this->actingAs($neighbour)
+            ->getJson("/api/kos/{$kosId}/residents")
+            ->assertOk()
+            ->assertJsonPath('data.0.name', 'R***** A*****');
 
         $this->actingAs($owner)
             ->getJson("/api/kos/{$kosId}/residents")

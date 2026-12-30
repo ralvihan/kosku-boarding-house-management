@@ -22,6 +22,9 @@ class KosManagementService
             'address',
             'city',
             'district',
+            'village',
+            'postal_code',
+            'rental_periods',
             'gender_type',
             'rules',
             'facilities',
@@ -30,6 +33,8 @@ class KosManagementService
             'longitude',
             'status',
             'is_listed',
+            'deactivation_requested_at',
+            'deactivation_reason',
         ]);
         abort_if($kos === null, 404, 'Kos tidak ditemukan.');
         $facilities = json_decode((string) ($kos->facilities ?? ''), true);
@@ -43,6 +48,9 @@ class KosManagementService
                 'address' => $kos->address,
                 'city' => $kos->city,
                 'district' => $kos->district,
+                'village' => $kos->village,
+                'postal_code' => $kos->postal_code,
+                'rental_periods' => json_decode((string) $kos->rental_periods, true) ?: ['monthly'],
                 'gender_type' => $kos->gender_type,
                 'rules' => $kos->rules,
                 'facilities' => is_array($facilities) && array_is_list($facilities) ? $facilities : [],
@@ -51,6 +59,8 @@ class KosManagementService
                 'longitude' => $kos->longitude === null ? null : (float) $kos->longitude,
                 'status' => $kos->status,
                 'is_listed' => (bool) $kos->is_listed,
+                'deactivation_requested_at' => $kos->deactivation_requested_at,
+                'deactivation_reason' => $kos->deactivation_reason,
             ],
             'role' => $role,
         ];
@@ -87,6 +97,9 @@ class KosManagementService
             'address' => trim($input['address']),
             'city' => trim($input['city']),
             'district' => $this->nullableText($input['district'] ?? null),
+            'village' => $this->nullableText($input['village'] ?? null),
+            'postal_code' => $input['postal_code'],
+            'rental_periods' => json_encode(array_values($input['rental_periods']), JSON_THROW_ON_ERROR),
             'gender_type' => $input['gender_type'],
             'rules' => $this->nullableText($input['rules'] ?? null),
             'facilities' => $normalized === [] ? null : json_encode($normalized, JSON_THROW_ON_ERROR),
@@ -180,7 +193,8 @@ class KosManagementService
             ->where('invoice.kos_id', $kosId)
             ->where('tenancy.status', 'active')
             ->where('invoice.status', '!=', 'cancelled')
-            ->where('invoice.period', $monthStart)
+            ->where('invoice.period', '>=', $monthStart)
+            ->where('invoice.period', '<', $nextMonthStart)
             ->sum('invoice.amount');
         $collectedThisMonth = (int) DB::table('payments')
             ->where('kos_id', $kosId)

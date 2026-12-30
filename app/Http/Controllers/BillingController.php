@@ -103,6 +103,25 @@ class BillingController extends Controller
         return response()->noContent();
     }
 
+    public function requestAdjustment(Request $request, int $kosId, int $invoiceId, BillingService $billing, \App\Services\NotificationService $notifications): JsonResponse
+    {
+        $input = $request->validate([
+            'type' => ['required', 'in:extend,reduce'],
+            'amount' => ['nullable', 'integer', 'min:1'],
+            'promised_date' => ['nullable', 'date_format:Y-m-d'],
+            'reason' => ['required', 'string', 'max:255'],
+        ]);
+        $id = $billing->requestAdjustment($kosId, $invoiceId, $this->user($request), $input['type'],
+            isset($input['amount']) ? (int) $input['amount'] : null, $input['promised_date'] ?? null, $input['reason'], $notifications);
+
+        return response()->json(['data' => ['id' => $id]], 201);
+    }
+
+    public function myAdjustments(Request $request, int $kosId, BillingService $billing): JsonResponse
+    {
+        return response()->json(['data' => $billing->myAdjustments($kosId, $this->user($request))]);
+    }
+
     public function myInvoices(Request $request, int $kosId, BillingService $billing): JsonResponse
     {
         return response()->json(['data' => $billing->invoices($kosId, $this->user($request))]);
@@ -141,13 +160,15 @@ class BillingController extends Controller
         $input = $request->validate([
             'amount' => ['required', 'integer', 'min:1'],
             'note' => ['nullable', 'string', 'max:255'],
-        ]);
+            'proof' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
+        ], ['proof.required' => 'Bukti pembayaran wajib diunggah.']);
         $id = $billing->recordCash(
             $kosId,
             $invoiceId,
             $this->user($request),
             (int) $input['amount'],
             $input['note'] ?? null,
+            $input['proof'],
         );
 
         return response()->json(['data' => ['id' => $id]], 201);

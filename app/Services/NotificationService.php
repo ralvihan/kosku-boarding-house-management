@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class NotificationService
@@ -33,6 +34,7 @@ class NotificationService
             ->get([
                 'id',
                 'kos_id',
+                'actor_id',
                 'type',
                 'title',
                 'body',
@@ -45,6 +47,22 @@ class NotificationService
         if ($hasMore) {
             $rows = $rows->take($limit);
         }
+
+        // Notif obrolan tanpa pengirim (misal dari seeder): pakai pengirim pesan terakhir di kos itu.
+        foreach ($rows as $row) {
+            if ($row->type === 'chat' && $row->actor_id === null && $row->kos_id !== null) {
+                $row->actor_id = DB::table('chat_messages')
+                    ->where('kos_id', $row->kos_id)
+                    ->where('sender_id', '!=', $user->id)
+                    ->orderByDesc('id')
+                    ->value('sender_id');
+            }
+        }
+
+        $actors = DB::table('users')
+            ->whereIn('id', $rows->pluck('actor_id')->filter()->unique()->all())
+            ->get(['id', 'name', 'avatar_file'])
+            ->keyBy('id');
 
         $unreadByKos = DB::table('notifications')
             ->where('user_id', $user->id)
@@ -59,6 +77,7 @@ class NotificationService
 
         return [
             'items' => $rows->map(static fn (\stdClass $row): array => [
+                'actor' => self::actor($actors->get($row->actor_id)),
                 'id' => (int) $row->id,
                 'kos_id' => $row->kos_id === null ? null : (int) $row->kos_id,
                 'type' => $row->type,
@@ -72,6 +91,23 @@ class NotificationService
             'unread' => $this->unreadCount($user),
             'unread_by_kos' => (object) $unreadByKos,
             'has_more' => $hasMore,
+        ];
+    }
+
+    /** null = notifikasi sistem */
+    private static function actor(?\stdClass $user): ?array
+    {
+        if ($user === null) {
+            return null;
+        }
+
+        $file = (string) ($user->avatar_file ?? '');
+
+        return [
+            'name' => $user->name,
+            'avatar_url' => preg_match('/\A[a-f0-9]{32}\.(?:jpg|png|webp)\z/', $file) === 1
+                ? '/api/public/avatars/'.$file
+                : null,
         ];
     }
 
@@ -216,7 +252,13 @@ class NotificationService
         string $body,
         string $link,
     ): void {
+        // Sistem: tanpa login (cron), aksi super admin, diri sendiri, atau tagihan massal.
+        $actor = Auth::user();
+        $isSystem = $actor === null || $actor->is_super_admin
+            || $actor->id === $userId || $title === 'Tagihan baru';
+
         DB::table('notifications')->insert([
+            'actor_id' => $isSystem ? null : $actor->id,
             'user_id' => $userId,
             'kos_id' => $kosId,
             'type' => $type,

@@ -7,9 +7,25 @@ use App\Services\ReviewService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
 
 class ReviewController extends Controller
 {
+    public function page(Request $request, int $kosId): InertiaResponse
+    {
+        $kos = DB::table('kos_members as m')->join('kos as k', 'k.id', '=', 'm.kos_id')
+            ->where('m.user_id', $this->user($request)->id)->where('k.id', $kosId)
+            ->first(['k.id', 'k.slug', 'k.name']);
+        abort_if($kos === null, 403, 'Kamu bukan anggota kos ini.');
+
+        return Inertia::render('KosUlasan', [
+            'slug' => $kos->slug,
+            'kos' => ['id' => (int) $kos->id, 'name' => $kos->name],
+        ]);
+    }
+
     public function index(Request $request, string $slug, ReviewService $reviews): JsonResponse
     {
         $filters = $request->validate([
@@ -33,6 +49,7 @@ class ReviewController extends Controller
             'rating' => ['required', 'integer', 'between:1,5'],
             'comment' => ['nullable', 'string', 'max:2000'],
             'author_hidden' => ['sometimes', 'boolean'],
+            'avatar_hidden' => ['sometimes', 'boolean'],
         ]);
 
         $id = $reviews->create(
@@ -41,6 +58,7 @@ class ReviewController extends Controller
             (int) $input['rating'],
             $input['comment'] ?? null,
             (bool) ($input['author_hidden'] ?? false),
+            (bool) ($input['avatar_hidden'] ?? false),
         );
 
         return response()->json(['data' => ['id' => $id]], 201);

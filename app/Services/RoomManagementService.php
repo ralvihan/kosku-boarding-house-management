@@ -17,7 +17,7 @@ class RoomManagementService
 
         return DB::table('room_types as rt')
             ->where('rt.kos_id', $kosId)
-            ->select(['rt.id', 'rt.name', 'rt.price_monthly', 'rt.size_m2', 'rt.description'])
+            ->select(['rt.id', 'rt.name', 'rt.price_monthly', 'rt.price_daily', 'rt.price_weekly', 'rt.price_yearly', 'rt.size_m2', 'rt.description'])
             ->selectSub(
                 DB::table('rooms')
                     ->selectRaw('COUNT(*)')
@@ -32,6 +32,9 @@ class RoomManagementService
                 'id' => (int) $type->id,
                 'name' => $type->name,
                 'price_monthly' => (int) $type->price_monthly,
+                    'price_daily' => $type->price_daily === null ? null : (int) $type->price_daily,
+                    'price_weekly' => $type->price_weekly === null ? null : (int) $type->price_weekly,
+                    'price_yearly' => $type->price_yearly === null ? null : (int) $type->price_yearly,
                 'size_m2' => $type->size_m2 === null ? null : (float) $type->size_m2,
                 'description' => $type->description,
                 'room_count' => (int) $type->room_count,
@@ -103,6 +106,9 @@ class RoomManagementService
             'name' => $input['name'],
             'price_monthly' => $input['price_monthly'],
             'size_m2' => $input['size_m2'] ?? null,
+                'price_daily' => $input['price_daily'] ?? null,
+                'price_weekly' => $input['price_weekly'] ?? null,
+                'price_yearly' => $input['price_yearly'] ?? null,
             'created_at' => now(),
         ]);
     }
@@ -123,6 +129,9 @@ class RoomManagementService
                 'name' => $input['name'],
                 'price_monthly' => $input['price_monthly'],
                 'size_m2' => $input['size_m2'] ?? null,
+                'price_daily' => $input['price_daily'] ?? null,
+                'price_weekly' => $input['price_weekly'] ?? null,
+                'price_yearly' => $input['price_yearly'] ?? null,
             ]);
     }
 

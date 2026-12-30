@@ -1,5 +1,17 @@
 const BASE = '/api';
 
+// Pesan bawaan server berbahasa Inggris diganti berdasarkan kode status.
+const statusMessages = {
+    401: 'Sesi Anda telah berakhir. Silakan masuk kembali.',
+    403: 'Anda tidak memiliki akses untuk tindakan ini.',
+    404: 'Data tidak ditemukan.',
+    413: 'Ukuran berkas terlalu besar.',
+    419: 'Halaman telah kedaluwarsa. Silakan muat ulang halaman.',
+    429: 'Terlalu banyak permintaan. Silakan coba beberapa saat lagi.',
+    500: 'Terjadi kesalahan pada server. Silakan coba lagi.',
+};
+const englishDefaults = /^(Unauthenticated|This action is unauthorized|Forbidden|Not Found|No query results|The route |Server Error|CSRF token|Too Many|The POST data)/i;
+
 function csrfToken() {
     return (
         document
@@ -42,11 +54,17 @@ async function request(method, path, body) {
 
     if (!response.ok) {
         const validationMessage = Object.values(payload.errors ?? {}).flat()[0];
+        const serverMessage = payload.message ?? payload.error;
+        const replace =
+            !serverMessage ||
+            englishDefaults.test(serverMessage) ||
+            [401, 419, 429].includes(response.status) ||
+            response.status >= 500;
         const error = new Error(
             validationMessage ??
-                payload.message ??
-                payload.error ??
-                'Terjadi kesalahan.',
+                (replace
+                    ? (statusMessages[response.status] ?? 'Terjadi kesalahan.')
+                    : serverMessage),
         );
         error.status = response.status;
         throw error;

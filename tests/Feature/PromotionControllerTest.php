@@ -38,8 +38,10 @@ class PromotionControllerTest extends TestCase
             'role' => 'manager',
             'created_at' => now(),
         ]);
-        DB::table('kos_promotion_settings')->where('id', 1)->update([
-            'payment_instructions' => 'Transfer ke rekening admin.',
+        DB::table('kos_promotion_methods')->where('code', 'bca')->update([
+            'account_number' => '1234567890',
+            'account_name' => 'KosKu',
+            'is_active' => true,
         ]);
 
         $this->actingAs($owner)
@@ -49,12 +51,13 @@ class PromotionControllerTest extends TestCase
                 ->component('KosPromotion')
                 ->where('overview.settings.price', 50000)
                 ->where('overview.settings.duration_days', 30)
-                ->where('overview.settings.payment_instructions', 'Transfer ke rekening admin.'));
+                ->where('overview.methods.0.code', 'bca'));
         $this->actingAs($manager)
             ->get("/kos/{$kosId}/promotion")
             ->assertForbidden();
         $this->post("/api/kos/{$kosId}/promotion", [
             'proof' => UploadedFile::fake()->image('receipt.jpg'),
+                'method' => 'bca',
         ])->assertForbidden();
     }
 
@@ -63,13 +66,16 @@ class PromotionControllerTest extends TestCase
         Storage::fake('local');
         [$kosId, $owner] = $this->createKos();
         $admin = User::factory()->create(['is_super_admin' => true]);
-        DB::table('kos_promotion_settings')->where('id', 1)->update([
-            'payment_instructions' => 'Transfer ke rekening admin.',
+        DB::table('kos_promotion_methods')->where('code', 'bca')->update([
+            'account_number' => '1234567890',
+            'account_name' => 'KosKu',
+            'is_active' => true,
         ]);
 
         $promotionId = $this->actingAs($owner)
             ->post("/api/kos/{$kosId}/promotion", [
                 'proof' => UploadedFile::fake()->image('receipt.jpg'),
+                'method' => 'bca',
             ])
             ->assertCreated()
             ->json('data.id');
@@ -94,9 +100,11 @@ class PromotionControllerTest extends TestCase
 
         $this->post("/api/kos/{$kosId}/promotion", [
             'proof' => UploadedFile::fake()->image('duplicate.jpg'),
+                'method' => 'bca',
         ])->assertConflict();
         $this->post("/api/kos/{$kosId}/promotion", [
             'proof' => UploadedFile::fake()->create('receipt.txt', 4, 'text/plain'),
+            'method' => 'bca',
         ])->assertUnprocessable();
         $this->assertCount(1, Storage::disk('local')->allFiles('promotion-proofs'));
     }
@@ -146,26 +154,15 @@ class PromotionControllerTest extends TestCase
         ]);
     }
 
-    public function test_only_platform_admin_can_change_promotion_payment_instructions(): void
+    public function test_only_platform_admin_can_change_payment_methods(): void
     {
         $owner = User::factory()->create();
         $admin = User::factory()->create(['is_super_admin' => true]);
+        $data = ['account_number' => '081234567890', 'account_name' => 'KosKu', 'is_active' => true];
 
-        $this->actingAs($owner)
-            ->putJson('/api/admin/promotion-settings', [
-                'payment_instructions' => 'Rekening palsu',
-            ])
-            ->assertForbidden();
-
-        $this->actingAs($admin)
-            ->putJson('/api/admin/promotion-settings', [
-                'payment_instructions' => 'Transfer ke rekening KosKu.',
-            ])
-            ->assertNoContent();
-        $this->assertDatabaseHas('kos_promotion_settings', [
-            'id' => 1,
-            'payment_instructions' => 'Transfer ke rekening KosKu.',
-        ]);
+        $this->actingAs($owner)->putJson('/api/admin/payment-methods/dana', $data)->assertForbidden();
+        $this->actingAs($admin)->putJson('/api/admin/payment-methods/dana', $data)->assertNoContent();
+        $this->assertDatabaseHas('kos_promotion_methods', ['code' => 'dana', ...$data]);
     }
 
     public function test_owner_analytics_include_only_their_kos_promotion_events(): void

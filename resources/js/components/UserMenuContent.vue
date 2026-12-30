@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { CircleHelp } from '@lucide/vue';
 import { Link, router } from '@inertiajs/vue3';
 import { LogOut, Settings } from '@lucide/vue';
 import {
@@ -34,7 +35,13 @@ defineProps<Props>();
         <DropdownMenuItem :as-child="true">
             <Link class="block w-full cursor-pointer" :href="edit()" prefetch>
                 <Settings class="mr-2 h-4 w-4" />
-                Settings
+                Pengaturan
+            </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem :as-child="true">
+            <Link class="flex w-full cursor-pointer items-center" href="/help">
+                <CircleHelp class="mr-2 size-4" />
+                Bantuan
             </Link>
         </DropdownMenuItem>
     </DropdownMenuGroup>
@@ -48,7 +55,8 @@ defineProps<Props>();
             data-test="logout-button"
         >
             <LogOut class="mr-2 h-4 w-4" />
-            Log out
+            Keluar
         </Link>
     </DropdownMenuItem>
 </template>
+

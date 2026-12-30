@@ -18,6 +18,10 @@ class KosRegistrationControllerTest extends TestCase
         $admin = User::factory()->create(['is_super_admin' => true]);
 
         $response = $this->actingAs($applicant)->postJson('/api/kos', [
+            'district' => 'Coblong',
+            'village' => 'Dago',
+            'postal_code' => '40135',
+            'rental_periods' => ['monthly'],
             'name' => 'Kos Cempaka',
             'address' => 'Jl. Cempaka 10',
             'city' => 'Bandung',
@@ -56,6 +60,11 @@ class KosRegistrationControllerTest extends TestCase
 
         $this->actingAs($applicant)
             ->postJson('/api/kos', [
+                'district' => 'Coblong',
+                'village' => 'Dago',
+                'postal_code' => '40135',
+                'rental_periods' => ['monthly'],
+                'gender_type' => 'campur',
                 'name' => 'Kos Cempaka',
                 'address' => 'Jl. Cempaka 10',
                 'city' => 'Bandung',
@@ -64,6 +73,11 @@ class KosRegistrationControllerTest extends TestCase
             ->assertUnprocessable();
 
         $this->postJson('/api/kos', [
+            'district' => 'Coblong',
+            'village' => 'Dago',
+            'postal_code' => '40135',
+            'rental_periods' => ['monthly'],
+            'gender_type' => 'campur',
             'name' => 'Kos Cempaka',
             'address' => 'Jl. Cempaka 10',
             'city' => 'Bandung',
@@ -124,6 +138,11 @@ class KosRegistrationControllerTest extends TestCase
 
         $applicant = User::factory()->create();
         $this->actingAs($applicant)->postJson('/api/kos', [
+            'district' => 'Coblong',
+            'village' => 'Dago',
+            'postal_code' => '40135',
+            'rental_periods' => ['monthly'],
+            'gender_type' => 'campur',
             'name' => 'Kos Pengajuan',
             'address' => 'Jl. Uji 1',
             'city' => 'Depok',

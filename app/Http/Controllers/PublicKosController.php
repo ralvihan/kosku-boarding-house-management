@@ -52,7 +52,7 @@ class PublicKosController extends Controller
         ]);
 
         return response()->json([
-            'data' => $this->publicListings($filters, featuredOnly: true),
+            'data' => $this->withAds($this->publicListings($filters, featuredOnly: true)),
         ]);
     }
 
@@ -69,6 +69,28 @@ class PublicKosController extends Controller
         ]);
     }
 
+    private function withAds(array $listings): array
+    {
+        $ads = DB::table('kos_promotions as p')
+            ->join('kos_promotion_packages as package', 'package.id', '=', 'p.package_id')
+            ->where('p.status', 'approved')
+            ->where('p.expires_at', '>', now())
+            ->whereNull('p.paused_at')
+            ->get(['p.kos_id', 'package.title', 'package.description', 'package.banner_file'])
+            ->keyBy('kos_id');
+
+        return array_map(static function (array $kos) use ($ads): array {
+            $ad = $ads->get($kos['id']);
+            $kos['ad'] = $ad === null ? null : [
+                'title' => $ad->title,
+                'description' => $ad->description,
+                'banner_url' => \App\Services\PromotionPackageService::bannerUrl($ad->banner_file),
+            ];
+
+            return $kos;
+        }, $listings);
+    }
+
     public function recordPromotionEvent(string $slug, string $event): Response
     {
         abort_unless(in_array($event, ['view', 'click'], true), 404);
@@ -80,6 +102,7 @@ class PublicKosController extends Controller
             ->where('k.is_listed', true)
             ->where('p.status', 'approved')
             ->where('p.expires_at', '>', now())
+            ->whereNull('p.paused_at')
             ->orderByDesc('p.id')
             ->value('p.id');
 
@@ -160,7 +183,8 @@ class PublicKosController extends Controller
                     ->from('kos_promotions as p')
                     ->whereColumn('p.kos_id', 'k.id')
                     ->where('p.status', 'approved')
-                    ->whereRaw('p.expires_at > CURRENT_TIMESTAMP');
+                    ->whereRaw('p.expires_at > CURRENT_TIMESTAMP')
+                    ->whereNull('p.paused_at');
             });
         }
 

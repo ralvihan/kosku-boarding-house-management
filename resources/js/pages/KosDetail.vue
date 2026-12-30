@@ -1,20 +1,28 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Star } from '@lucide/vue';
+import DataKosong from '@/components/kosku/DataKosong.vue';
+import Bintang from '@/components/kosku/Bintang.vue';
+import { konfirmasi } from '@/services/konfirmasi';
+import { tanggal } from '@/lib/waktu';
+import { ThumbsUp, ArrowUpRight, ChevronLeft } from '@lucide/vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { Head, Link, router } from '@inertiajs/vue3';
 import { sessionApi as api } from '@/services/sessionApi';
 import PhotoCarousel from '@/components/kosku/PhotoCarousel.vue';
+import { jarakDariKamu, mintaLokasi, posisi } from '@/services/lokasi';
 import PublicNavbar from '@/components/kosku/PublicNavbar.vue';
 import { genderLabel, rupiah, waLink } from '@/services/format';
 
 const props = defineProps({
     slug: { type: String, required: true },
     kos: { type: Object, required: true },
+    onlyReviews: { type: Boolean, default: false },
 });
 
 const publicNavLinks = [
-    { to: '/#tentang', label: 'Tentang' },
-    { to: '/#rekomendasi', label: 'Kos' },
-    { to: '/#langkah', label: 'Cara kerja' },
+    { to: '/about', label: 'Tentang' },
+    { to: '/recommendations', label: 'Kos' },
+    { to: '/how-it-works', label: 'Cara kerja' },
 ];
 const kos = ref(props.kos);
 const loading = ref(true);
@@ -34,10 +42,9 @@ const reviewSaving = ref(false);
 const reviewRatingFilter = ref(0);
 const reviewHasMore = ref(false);
 const replySaving = ref(false);
-const reviewForm = reactive({ rating: 5, comment: '', author_hidden: true });
+const reviewForm = reactive({ rating: 5, comment: '', author_hidden: true, avatar_hidden: false });
 const replyDrafts = reactive({});
 
-// foto stok hanya dipakai sementara kalau pemilik belum mengunggah foto (sama seperti kartu di landing)
 const u = (id) =>
     `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=1400&q=80`;
 const STOCK = [
@@ -92,9 +99,11 @@ async function load() {
     try {
         kos.value = props.kos;
         await loadReviews();
-        api.post(
-            `/public/kos/${encodeURIComponent(props.slug)}/promotion/view`,
-        ).catch(() => {});
+        if (!props.onlyReviews) {
+            api.post(
+                `/public/kos/${encodeURIComponent(props.slug)}/promotion/view`,
+            ).catch(() => {});
+        }
     } catch (e) {
         error.value = e.message;
     } finally {
@@ -157,6 +166,7 @@ async function submitReview() {
         reviewForm.rating = 5;
         reviewForm.comment = '';
         reviewForm.author_hidden = true;
+        reviewForm.avatar_hidden = false;
         await loadReviews();
     } catch (e) {
         reviewError.value = e.message;
@@ -178,36 +188,10 @@ async function toggleLike(review) {
     }
 }
 
-async function toggleAuthorName(review) {
-    if (!kos.value) return;
-    reviewError.value = '';
-    try {
-        await api.patch(`/kos/${kos.value.id}/reviews/${review.id}/name`, {
-            hidden: !review.author_hidden,
-        });
-        await loadReviews();
-    } catch (e) {
-        reviewError.value = e.message;
-    }
-}
-
-async function toggleAuthorAvatar(review) {
-    if (!kos.value) return;
-    reviewError.value = '';
-    try {
-        await api.patch(`/kos/${kos.value.id}/reviews/${review.id}/avatar`, {
-            hidden: !review.avatar_hidden,
-        });
-        await loadReviews();
-    } catch (e) {
-        reviewError.value = e.message;
-    }
-}
-
 async function deleteReview(review) {
     if (
         !kos.value ||
-        !window.confirm(
+        !await konfirmasi(
             'Hapus ulasan ini? Kamu bisa membuat ulasan baru selama masih menjadi penghuni aktif.',
         )
     )
@@ -239,7 +223,7 @@ async function submitReply(review) {
 }
 
 async function deleteReply(review) {
-    if (!kos.value || !window.confirm('Hapus balasan pemilik?')) return;
+    if (!kos.value || !await konfirmasi('Hapus balasan pemilik?')) return;
     reviewError.value = '';
     try {
         await api.delete(`/kos/${kos.value.id}/reviews/${review.id}/reply`);
@@ -248,16 +232,28 @@ async function deleteReply(review) {
         reviewError.value = e.message;
     }
 }
-onMounted(load);
+function kembali() {
+    if (window.history.length > 1) window.history.back();
+    else router.visit('/find');
+}
+
+onMounted(async () => {
+    if (!props.onlyReviews) mintaLokasi();
+    await load();
+    if (window.location.hash === '#reviews') {
+        await nextTick();
+        document.getElementById('reviews')?.scrollIntoView({ behavior: 'smooth' });
+    }
+});
 watch(() => props.slug, load);
 </script>
 
 <template>
-    <Head :title="`${kos.name} · KosKu`" />
-    <main class="kd">
-        <PublicNavbar :links="publicNavLinks" />
+    <Head :title="onlyReviews ? 'Ulasan' : `${kos.name} · KosKu`" />
+    <component :is="onlyReviews ? 'div' : 'main'" class="kd" :class="{ 'kd-embed': onlyReviews }">
+        <PublicNavbar v-if="!onlyReviews" :links="publicNavLinks" />
 
-        <Link href="/#pencarian" class="kd-back">← Kembali</Link>
+        <a v-if="!onlyReviews" href="/find" class="kd-back back-link" @click.prevent="kembali"><ChevronLeft class="size-4" aria-hidden="true" />Kembali</a>
 
         <p v-if="loading" class="kd-state">Memuat detail kos...</p>
         <div v-else-if="error" class="kd-state">
@@ -266,6 +262,11 @@ watch(() => props.slug, load);
         </div>
 
         <template v-else-if="kos">
+            <template v-if="!onlyReviews">
+            <div class="kd-head">
+                <h2>Detail kos</h2>
+                <p>Lihat foto, harga, fasilitas, dan ulasan penghuni sebelum menghubungi pemilik.</p>
+            </div>
             <section class="kd-top">
                 <div class="kd-gallery">
                     <PhotoCarousel
@@ -282,7 +283,7 @@ watch(() => props.slug, load);
                             genderLabel[kos.gender_type] || 'Campur'
                         }}</span>
                         <span class="kd-badge hot"
-                            >★ {{ Number(kos.rating).toFixed(1) }}
+                            ><Bintang class="inline size-[1em] align-[-0.125em]" aria-hidden="true" fill="currentColor" /> {{ Number(kos.rating).toFixed(1) }}
                             <small v-if="kos.review_count"
                                 >({{ kos.review_count }})</small
                             ></span
@@ -313,6 +314,8 @@ watch(() => props.slug, load);
                             >, {{ kos.city }}</span
                         >
                     </p>
+                    <p v-if="jarakDariKamu(kos)" class="kd-addr"><strong>{{ jarakDariKamu(kos) }}</strong></p>
+                    <button v-else-if="!posisi && kos.latitude != null" type="button" class="kd-jarak" @click="mintaLokasi">Aktifkan lokasi untuk lihat jarak</button>
                     <div class="kd-price">
                         <small>Mulai dari</small
                         ><strong>{{ rupiah(kos.min_price) }}</strong
@@ -353,7 +356,7 @@ watch(() => props.slug, load);
                         rel="noopener"
                         class="kd-cta ghost"
                         @click="recordPromotionClick"
-                        >Buka di Google Maps ↗</a
+                        >Buka di Google Maps <ArrowUpRight class="inline size-[1em] align-[-0.125em]" aria-hidden="true" /></a
                     >
                 </aside>
             </section>
@@ -414,7 +417,9 @@ watch(() => props.slug, load);
                 </ul>
             </section>
 
-            <section class="kd-block kd-reviews">
+            </template>
+
+            <section id="reviews" class="kd-block kd-reviews">
                 <div class="kd-review-heading">
                     <div>
                         <h2>Ulasan penghuni</h2>
@@ -437,7 +442,7 @@ watch(() => props.slug, load);
                                 :class="{
                                     active: star <= Math.round(reviewAverage),
                                 }"
-                                >★</span
+                                ><Bintang class="inline size-[1em] align-[-0.125em]" aria-hidden="true" fill="currentColor" /></span
                             >
                         </span>
                         <small>{{ reviewCount }} ulasan</small>
@@ -449,7 +454,7 @@ watch(() => props.slug, load);
                             :key="bucket.rating"
                             class="kd-rating-row"
                         >
-                            <span>{{ bucket.rating }} ★</span>
+                            <span>{{ bucket.rating }} <Bintang class="inline size-[1em] align-[-0.125em]" aria-hidden="true" fill="currentColor" /></span>
                             <span class="kd-rating-track"
                                 ><i
                                     :style="{
@@ -486,7 +491,7 @@ watch(() => props.slug, load);
                             loadReviews(true);
                         "
                     >
-                        {{ star }} ★
+                        {{ star }} <Bintang class="inline size-[1em] align-[-0.125em]" aria-hidden="true" fill="currentColor" />
                     </button>
                 </div>
 
@@ -515,7 +520,7 @@ watch(() => props.slug, load);
                             :class="{ active: star <= reviewForm.rating }"
                             @click="reviewForm.rating = star"
                         >
-                            ★
+                            <Bintang class="inline size-[1em] align-[-0.125em]" aria-hidden="true" fill="currentColor" />
                         </button>
                     </div>
                     <label
@@ -534,6 +539,11 @@ watch(() => props.slug, load);
                         />
                         Samarkan nama saya</label
                     >
+                    <label class="kd-review-checkbox"
+                        ><input v-model="reviewForm.avatar_hidden" type="checkbox" />
+                        Blur foto saya</label
+                    >
+                    <small class="kd-muted">Pilihan nama dan foto tidak bisa diubah setelah ulasan dikirim.</small>
                     <button class="kd-cta" :disabled="reviewSaving">
                         {{ reviewSaving ? 'Mengirim...' : 'Kirim ulasan' }}
                     </button>
@@ -541,9 +551,7 @@ watch(() => props.slug, load);
                 <div
                     v-if="!reviewLoading && !reviews.length"
                     class="kd-review-empty"
-                >
-                    Belum ada ulasan untuk kos ini.
-                </div>
+                ><DataKosong :ikon="Star">Belum ada ulasan untuk kos ini.</DataKosong></div>
                 <div class="kd-review-list">
                     <article
                         v-for="review in reviews"
@@ -573,11 +581,7 @@ watch(() => props.slug, load);
                                 </div>
                                 <div>
                                     <strong>{{ review.author_name }}</strong>
-                                    <small>{{
-                                        new Date(
-                                            review.created_at.replace(' ', 'T'),
-                                        ).toLocaleDateString('id-ID')
-                                    }}</small>
+                                    <small v-if="review.created_at">{{ tanggal(review.created_at) }}</small>
                                 </div>
                             </div>
                             <div
@@ -588,7 +592,7 @@ watch(() => props.slug, load);
                                     v-for="star in 5"
                                     :key="star"
                                     :class="{ active: star <= review.rating }"
-                                    >★</span
+                                    ><Bintang class="inline size-[1em] align-[-0.125em]" aria-hidden="true" fill="currentColor" /></span
                                 >
                             </div>
                         </div>
@@ -602,32 +606,9 @@ watch(() => props.slug, load);
                                 :class="{ liked: review.liked_by_me }"
                                 @click="toggleLike(review)"
                             >
-                                {{
-                                    review.liked_by_me ? '♥ Disukai' : '♡ Suka'
-                                }}
+                                <ThumbsUp class="inline size-[1em] align-[-0.125em]" aria-hidden="true" :fill="review.liked_by_me ? 'currentColor' : 'none'" />
+                                {{ review.liked_by_me ? 'Disukai' : 'Suka' }}
                                 · {{ review.like_count }}
-                            </button>
-                            <button
-                                v-if="review.is_mine"
-                                type="button"
-                                @click="toggleAuthorName(review)"
-                            >
-                                {{
-                                    review.author_hidden
-                                        ? 'Tampilkan nama'
-                                        : 'Samarkan nama'
-                                }}
-                            </button>
-                            <button
-                                v-if="review.is_mine"
-                                type="button"
-                                @click="toggleAuthorAvatar(review)"
-                            >
-                                {{
-                                    review.avatar_hidden
-                                        ? 'Tampilkan foto'
-                                        : 'Blur foto'
-                                }}
                             </button>
                             <button
                                 v-if="review.is_mine"
@@ -642,9 +623,7 @@ watch(() => props.slug, load);
                             <div class="kd-owner-reply-heading">
                                 <strong>Balasan pemilik</strong
                                 ><small v-if="review.owner_reply_at">{{
-                                    new Date(
-                                        review.owner_reply_at.replace(' ', 'T'),
-                                    ).toLocaleDateString('id-ID')
+                                    tanggal(review.owner_reply_at)
                                 }}</small>
                             </div>
                             <p>{{ review.owner_reply }}</p>
@@ -701,7 +680,7 @@ watch(() => props.slug, load);
                 </button>
             </section>
 
-            <section class="kd-block kd-cta-band">
+            <section v-if="!onlyReviews" class="kd-block kd-cta-band">
                 <div>
                     <h2>Tertarik tinggal di sini?</h2>
                     <p class="kd-muted">
@@ -720,27 +699,24 @@ watch(() => props.slug, load);
                 >
             </section>
         </template>
-    </main>
+    </component>
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&display=swap');
-
 .kd {
     --accent: #d9623b;
     --ink: #1d1b19;
     --muted: #7a7570;
     --soft: #f6f5f3;
     --line: #ece9e5;
-    max-width: 1180px;
-    margin: 0 auto;
+    max-width: none;
+    margin: 0;
     padding: 22px clamp(16px, 2.4vw, 36px) 52px;
     background: #fff;
     color: var(--ink);
     box-shadow: 0 0 0 100vmax #fff;
     clip-path: inset(0 -100vmax);
-    font-family:
-        'Inter Tight', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-family: var(--font-sans);
 }
 .kd a {
     text-decoration: none;
@@ -781,6 +757,20 @@ watch(() => props.slug, load);
     text-align: center;
 }
 
+.kd-head {
+    margin-bottom: 18px;
+}
+.kd-head h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+.kd-head p {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 0.86rem;
+}
 .kd-top {
     display: grid;
     grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
@@ -838,6 +828,18 @@ watch(() => props.slug, load);
     flex-shrink: 0;
     margin-top: 2px;
     color: var(--accent);
+}
+.kd-jarak {
+    justify-self: start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
 }
 .kd-price {
     display: flex;
@@ -1274,7 +1276,10 @@ watch(() => props.slug, load);
     cursor: pointer;
 }
 .kd-review-actions button.liked {
-    color: var(--accent);
+    color: #2563eb;
+}
+:global(.dark .kd-embed .kd-review-actions button.liked) {
+    color: #60a5fa;
 }
 .kd-review-actions .kd-review-delete {
     color: var(--bad, #c23b3b);
@@ -1341,6 +1346,34 @@ watch(() => props.slug, load);
     }
     .kd-review {
         padding: 14px;
+    }
+}
+.kd.kd-embed {
+    --ink: var(--foreground);
+    --muted: var(--muted-foreground);
+    --soft: var(--muted);
+    --line: var(--border);
+    max-width: none;
+    padding: 16px clamp(16px, 2.4vw, 32px) 40px;
+    background: transparent;
+    box-shadow: none;
+    clip-path: none;
+}
+.kd-embed .kd-block {
+    margin-top: 0;
+}
+:global(.dark .kd-embed input),
+:global(.dark .kd-embed textarea),
+:global(.dark .kd-embed button:not(.kd-cta):not(.active)) {
+    background: var(--card);
+    color: var(--foreground);
+}
+.kd {
+    padding-inline: 16px;
+}
+@media (min-width: 768px) {
+    .kd {
+        padding-inline: 32px;
     }
 }
 </style>

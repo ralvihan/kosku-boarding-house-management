@@ -1,6 +1,14 @@
 <script setup>
+import { SearchX } from '@lucide/vue';
+import DataKosong from '@/components/kosku/DataKosong.vue';
+import Jejak from '@/components/Jejak.vue';
+import Potong from '@/components/kosku/Potong.vue';
+import Flash from '@/components/kosku/Flash.vue';
+import InputRupiah from '@/components/kosku/InputRupiah.vue';
+import { konfirmasi } from '@/services/konfirmasi';
+import { useSection } from '@/composables/useSection';
 import { computed, onMounted, reactive, ref } from 'vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { sessionApi as api } from '@/services/sessionApi';
 import { rupiah, roomStatusLabel } from '@/services/format';
 import UserIdentity from '@/components/kosku/UserIdentity.vue';
@@ -18,9 +26,14 @@ const isOwner = computed(() => props.role === 'owner');
 const types = ref(props.roomTypes);
 const rooms = ref(props.rooms);
 const error = ref('');
-const typeForm = reactive({ name: '', price_monthly: null, size_m2: null });
-const editingType = ref(null);
-const typeEditForm = reactive({ name: '', price_monthly: null, size_m2: null });
+const path = usePage().url.split('?')[0];
+const editId = Number(path.match(/\/types\/(\d+)\/edit$/)?.[1]) || null;
+const editing = editId ? props.roomTypes.find((t) => t.id === editId) : null;
+// 'type' = form tambah/ubah tipe, 'room' = form tambah kamar, null = daftar.
+const mode = editId || path.endsWith('/types/create') ? 'type' : path.endsWith('/create') ? 'room' : null;
+const slug = usePage().props.currentKos?.slug ?? props.kosId;
+const fields = ['name', 'price_monthly', 'price_daily', 'price_weekly', 'price_yearly', 'size_m2'];
+const typeForm = reactive(Object.fromEntries(fields.map((f) => [f, editing?.[f] ?? (f === 'name' ? '' : null)])));
 const roomForm = reactive({ room_type_id: '', number: '', floor: null });
 const typeFilters = computed(() =>
     types.value.map((type) => ({ value: type.name, label: type.name })),
@@ -47,52 +60,28 @@ async function run(fn) {
     }
 }
 
-const addType = () =>
+const saveType = () =>
     run(async () => {
-        await api.post(`/kos/${props.kosId}/room-types`, {
+        const data = {
             name: typeForm.name,
             price_monthly: typeForm.price_monthly,
-            size_m2: typeForm.size_m2 || null,
-        });
-        Object.assign(typeForm, {
-            name: '',
-            price_monthly: null,
-            size_m2: null,
-        });
+            price_daily: typeForm.price_daily || null,
+            price_weekly: typeForm.price_weekly || null,
+            price_yearly: typeForm.price_yearly || null,
+            size_m2: typeForm.size_m2 === '' ? null : typeForm.size_m2,
+        };
+        if (editId) await api.put(`/kos/${props.kosId}/room-types/${editId}`, data);
+        else await api.post(`/kos/${props.kosId}/room-types`, data);
+        router.visit(`/properties/${slug}/rooms/types`);
     });
 
-function editType(type) {
-    editingType.value = type;
-    Object.assign(typeEditForm, {
-        name: type.name,
-        price_monthly: type.price_monthly,
-        size_m2: type.size_m2,
-    });
-}
-
-const updateType = () =>
-    run(async () => {
-        await api.put(
-            `/kos/${props.kosId}/room-types/${editingType.value.id}`,
-            {
-                name: typeEditForm.name,
-                price_monthly: typeEditForm.price_monthly,
-                size_m2: typeEditForm.size_m2 ?? null,
-            },
-        );
-        editingType.value = null;
-    });
-
-function deleteType(type) {
+async function deleteType(type) {
     if (type.room_count > 0) {
         error.value = 'Tipe kamar yang masih dipakai kamar tidak bisa dihapus.';
         return;
     }
-    if (!window.confirm(`Hapus tipe kamar "${type.name}"?`)) return;
-    run(async () => {
-        await api.delete(`/kos/${props.kosId}/room-types/${type.id}`);
-        if (editingType.value?.id === type.id) editingType.value = null;
-    });
+    if (!await konfirmasi(`Hapus tipe kamar "${type.name}"?`)) return;
+    run(() => api.delete(`/kos/${props.kosId}/room-types/${type.id}`));
 }
 
 const addRoom = () =>
@@ -105,34 +94,36 @@ const addRoom = () =>
                     ? null
                     : roomForm.floor,
         });
-        roomForm.number = '';
+        router.visit(`/properties/${slug}/rooms`);
     });
 
 const setStatus = (r, status) =>
     run(() => api.patch(`/kos/${props.kosId}/rooms/${r.id}`, { status }));
 
 onMounted(load);
+
+const section = useSection();
 </script>
 
 <template>
     <Head :title="`Kamar · ${props.kosName} · KosKu`" />
-    <main class="room-management">
-        <header class="room-heading">
-            <div>
-                <Link href="/dashboard" class="room-back"
-                    >← Kembali ke dashboard</Link
-                >
-                <h1>{{ props.kosName }}</h1>
-                <p>
-                    Pengelolaan kamar · {{ isOwner ? 'Pemilik' : 'Pengelola' }}
-                </p>
-            </div>
-        </header>
-        <div v-if="error" class="err" role="alert">{{ error }}</div>
+    <main class="mx-auto w-full max-w-none space-y-5 p-4 md:p-8">
+        <Jejak v-if="isOwner && mode === 'type'" :href="`/properties/${slug}/rooms/types`" :jejak="[{ label: 'Tipe kamar', href: `/properties/${slug}/rooms/types` }, { label: editId ? `Ubah tipe ${editing?.name ?? ''}` : 'Tambah tipe kamar' }]" />
+        <Jejak v-if="mode === 'room'" :href="`/properties/${slug}/rooms`" :jejak="[{ label: 'Tambah kamar' }]" />
+        <Flash v-model="error" tone="bad" />
 
-        <div v-if="isOwner" class="card">
-            <h2>Tipe kamar</h2>
-            <form class="form-grid" @submit.prevent="addType">
+        <div v-if="isOwner && (mode === 'type' || (!mode && section === 'tipe'))" class="space-y-3 rounded-xl border bg-card p-5">
+            <template v-if="mode === 'type'">
+<h2 class="font-semibold">{{ editId ? 'Ubah tipe kamar' : 'Tambah tipe kamar' }}</h2>
+</template>
+<template v-else>
+<div class="flex items-center justify-between gap-3">
+<h2 class="font-semibold">Tipe kamar</h2>
+<Link :href="`/properties/${slug}/rooms/types/create`" class="rounded-full bg-primary px-5 py-2 text-sm font-medium text-primary-foreground">Tambah tipe</Link>
+</div>
+</template>
+            <p v-if="editId && !editing" class="muted">Tipe kamar tidak ditemukan.</p>
+            <form v-else-if="mode === 'type'" class="form-grid" @submit.prevent="saveType">
                 <label
                     ><span
                         >Nama tipe<span class="required-mark" aria-hidden="true"
@@ -151,23 +142,39 @@ onMounted(load);
                             aria-hidden="true"
                             >*</span
                         ></span
-                    > <input
-                        v-model.number="typeForm.price_monthly"
-                        type="number"
-                        min="1"
+                    > <InputRupiah
+                        v-model="typeForm.price_monthly"
                         required
                 /></label>
                 <label
+                    >Harga per hari (Rp, opsional)
+                    <InputRupiah v-model="typeForm.price_daily" placeholder="Contoh: 75000"
+                /></label>
+                <label
+                    >Harga per minggu (Rp, opsional)
+                    <InputRupiah v-model="typeForm.price_weekly" placeholder="Contoh: 400000"
+                /></label>
+                <label
+                    >Harga per tahun (Rp, opsional)
+                    <InputRupiah v-model="typeForm.price_yearly" placeholder="Contoh: 15000000"
+                /></label>
+                <label
                     >Luas (m²)
-                    <input
+                    <input data-isi="desimal"
                         v-model.number="typeForm.size_m2"
                         type="number"
                         min="0"
                         step="0.5"
                 /></label>
-                <button class="btn btn-primary">Tambah tipe</button>
+                <div class="row">
+                    <button class="btn btn-primary">{{ editId ? 'Simpan perubahan' : 'Tambah tipe' }}</button>
+                    <Link :href="`/properties/${slug}/rooms/types`" class="btn">Batal</Link>
+                </div>
+                <p v-if="editId" class="muted small" style="grid-column: 1 / -1; margin: 0">
+                    Harga baru dipakai untuk sewa berikutnya; harga sewa dan tagihan yang sudah dibuat tidak berubah.
+                </p>
             </form>
-            <DataTable
+            <DataTable v-if="!mode"
                 :items="types"
                 search-placeholder="Cari nama tipe, harga, atau ukuran kamar..."
                 :search-keys="[
@@ -185,30 +192,29 @@ onMounted(load);
                             <thead>
                                 <tr>
                                     <th>Tipe</th>
-                                    <th>Harga / bulan</th>
-                                    <th>Luas</th>
-                                    <th>Jumlah kamar</th>
-                                    <th></th>
+                                    <th class="num">Harga / bulan</th>
+                                    <th class="mid">Luas</th>
+                                    <th class="mid">Jumlah kamar</th>
+                                    <th>Aksi</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr v-for="t in pageItems" :key="t.id">
-                                    <td>{{ t.name }}</td>
-                                    <td>{{ rupiah(t.price_monthly) }}</td>
-                                    <td>
+                                    <td><Potong :teks="t.name" :maks="20" /></td>
+                                    <td class="num">{{ rupiah(t.price_monthly) }}</td>
+                                    <td class="mid">
                                         {{
                                             t.size_m2 ? t.size_m2 + ' m²' : '-'
                                         }}
                                     </td>
-                                    <td>{{ t.room_count }}</td>
+                                    <td class="mid">{{ t.room_count }}</td>
                                     <td>
                                         <div class="table-actions">
-                                            <button
-                                                type="button"
+                                            <Link
+                                                :href="`/properties/${slug}/rooms/types/${t.id}/edit`"
                                                 class="icon-action"
                                                 :title="`Ubah ${t.name}`"
                                                 :aria-label="`Ubah ${t.name}`"
-                                                @click="editType(t)"
                                             >
                                                 <svg
                                                     viewBox="0 0 24 24"
@@ -217,8 +223,8 @@ onMounted(load);
                                                     <path
                                                         d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"
                                                     />
-                                                </svg></button
-                                            ><button
+                                                </svg>
+                                            </Link><button
                                                 type="button"
                                                 class="icon-action danger"
                                                 :disabled="t.room_count > 0"
@@ -247,72 +253,27 @@ onMounted(load);
                                     </td>
                                 </tr>
                                 <tr v-if="!pageItems.length">
-                                    <td colspan="5" class="muted">
-                                        Tidak ada tipe kamar sesuai pencarian.
-                                    </td>
+                                    <td colspan="5" class="muted"><DataKosong :ikon="SearchX">Tidak ada tipe kamar sesuai pencarian.</DataKosong></td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
                 </template>
             </DataTable>
-            <form
-                v-if="editingType"
-                class="form-grid"
-                style="margin-top: 1rem"
-                @submit.prevent="updateType"
-            >
-                <label
-                    ><span
-                        >Nama tipe<span class="required-mark" aria-hidden="true"
-                            >*</span
-                        ></span
-                    > <input
-                        v-model="typeEditForm.name"
-                        required
-                        maxlength="100"
-                /></label>
-                <label
-                    ><span
-                        >Harga per bulan (Rp)<span
-                            class="required-mark"
-                            aria-hidden="true"
-                            >*</span
-                        ></span
-                    > <input
-                        v-model.number="typeEditForm.price_monthly"
-                        type="number"
-                        min="1"
-                        required
-                /></label>
-                <label
-                    >Luas (m²)
-                    <input
-                        v-model.number="typeEditForm.size_m2"
-                        type="number"
-                        min="0"
-                        step="0.5"
-                /></label>
-                <div class="row">
-                    <button class="btn btn-primary">Simpan perubahan</button
-                    ><button
-                        type="button"
-                        class="btn"
-                        @click="editingType = null"
-                    >
-                        Batal
-                    </button>
-                </div>
-                <p class="muted small" style="grid-column: 1 / -1; margin: 0">
-                    Harga baru dipakai untuk sewa berikutnya; harga sewa dan
-                    tagihan yang sudah dibuat tidak berubah.
-                </p>
-            </form>
         </div>
 
-        <div class="card">
-            <h2>Kamar</h2>
-            <p v-if="!types.length" class="muted">
+        <div v-if="mode === 'room' || (!mode && (section !== 'tipe' || !isOwner))" class="space-y-3 rounded-xl border bg-card p-5">
+            <template v-if="mode === 'room'">
+<h2 class="font-semibold">Tambah kamar</h2>
+</template>
+<template v-else>
+<div class="flex items-center justify-between gap-3">
+<h2 class="font-semibold">Kamar</h2>
+<Link :href="`/properties/${slug}/rooms/create`" class="rounded-full bg-primary px-5 py-2 text-sm font-medium text-primary-foreground">Tambah kamar</Link>
+</div>
+</template>
+            <template v-if="mode === 'room'">
+<p v-if="!types.length" class="muted">
                 Tambahkan tipe kamar dulu (oleh pemilik) sebelum membuat kamar.
             </p>
             <form v-else class="form-grid" @submit.prevent="addRoom">
@@ -340,11 +301,12 @@ onMounted(load);
                 /></label>
                 <label
                     >Lantai
-                    <input v-model.number="roomForm.floor" type="number"
+                    <input data-isi="angka" v-model.number="roomForm.floor" type="number"
                 /></label>
                 <button class="btn btn-primary">Tambah kamar</button>
             </form>
-            <DataTable
+</template>
+            <DataTable v-if="!mode"
                 :items="rooms"
                 search-placeholder="Cari nomor kamar, tipe, penghuni, atau status..."
                 :search-keys="[
@@ -363,23 +325,23 @@ onMounted(load);
             >
                 <template #default="{ items: pageItems }">
                     <div class="table-wrap" style="margin-top: 1rem">
-                        <table>
+                        <table class="table-rata">
                             <thead>
                                 <tr>
                                     <th>No.</th>
                                     <th>Tipe</th>
-                                    <th>Lantai</th>
-                                    <th>Status</th>
+                                    <th class="mid">Lantai</th>
+                                    <th class="mid">Status</th>
                                     <th>Penghuni</th>
-                                    <th></th>
+                                    <th>Aksi</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr v-for="r in pageItems" :key="r.id">
-                                    <td><strong>{{ r.number }}</strong></td>
-                                    <td>{{ r.type_name }}</td>
-                                    <td>{{ r.floor ?? '-' }}</td>
-                                    <td>
+                                    <td><strong><Potong :teks="r.number" :maks="10" /></strong></td>
+                                    <td><Potong :teks="r.type_name" :maks="20" /></td>
+                                    <td class="mid">{{ r.floor ?? '-' }}</td>
+                                    <td class="mid">
                                         <span
                                             class="badge"
                                             :class="{
@@ -397,7 +359,7 @@ onMounted(load);
                                             v-if="r.resident_name"
                                             :name="r.resident_name"
                                             :avatar-url="r.resident_avatar_url"
-                                        /><span v-else>-</span>
+                                        /><span v-else class="kosong">-</span>
                                     </td>
                                     <td>
                                         <button
@@ -419,9 +381,7 @@ onMounted(load);
                                     </td>
                                 </tr>
                                 <tr v-if="!pageItems.length">
-                                    <td colspan="6" class="muted">
-                                        Tidak ada kamar sesuai pencarian/filter.
-                                    </td>
+                                    <td colspan="6" class="muted"><DataKosong :ikon="SearchX">Tidak ada kamar sesuai pencarian/filter.</DataKosong></td>
                                 </tr>
                             </tbody>
                         </table>
@@ -431,205 +391,3 @@ onMounted(load);
         </div>
     </main>
 </template>
-
-<style scoped>
-.room-management {
-    --accent: #d9623b;
-    --ink: #1d1b19;
-    --muted: #7a7570;
-    --border: #ece9e5;
-    --surface: #fff;
-    --muted-bg: #f2f0ed;
-    --primary: #d9623b;
-    --primary-text: #fff;
-    --good-bg: #e7f4e9;
-    --good: #28743a;
-    --warn-bg: #fff2d6;
-    --warn: #956300;
-    --bad-bg: #fde9e6;
-    --bad: #b42318;
-    max-width: 1180px;
-    min-height: 100vh;
-    margin: 0 auto;
-    padding: 28px clamp(16px, 3vw, 40px);
-    color: var(--ink);
-    background: #f8f7f5;
-    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-}
-.room-heading {
-    display: flex;
-    justify-content: space-between;
-    margin-bottom: 24px;
-}
-.room-heading h1 {
-    margin: 8px 0 2px;
-    font-size: 1.8rem;
-}
-.room-heading p,
-.muted,
-.room-management :deep(.muted) {
-    color: var(--muted);
-}
-.room-back {
-    color: var(--muted);
-    font-size: 0.9rem;
-    text-decoration: none;
-}
-.card {
-    margin-bottom: 14px;
-    padding: clamp(16px, 1.8vw, 22px);
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    background: var(--surface);
-    box-shadow: 0 4px 16px rgba(29, 27, 25, 0.035);
-}
-.card h2 {
-    margin: 0 0 1rem;
-    font-size: 1.2rem;
-}
-.form-grid {
-    display: grid;
-    gap: 0.9rem;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-    align-items: end;
-}
-.form-grid label {
-    display: grid;
-    gap: 0.35rem;
-    font-size: 0.9rem;
-    font-weight: 600;
-}
-.form-grid input,
-.form-grid select,
-.room-management :deep(.data-table-controls input),
-.room-management :deep(.data-table-controls select) {
-    min-height: 40px;
-    width: 100%;
-    padding: 0.5rem 0.7rem;
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    background: #fff;
-    color: var(--ink);
-}
-.btn {
-    min-height: 40px;
-    padding: 0.5rem 1rem;
-    border: 0;
-    border-radius: 999px;
-    background: var(--muted-bg);
-    color: var(--ink);
-    font-weight: 600;
-    cursor: pointer;
-}
-.btn-primary {
-    background: var(--primary);
-    color: var(--primary-text);
-}
-.btn-sm {
-    min-height: 34px;
-    padding: 0.3rem 0.75rem;
-    font-size: 0.83rem;
-}
-.btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-.required-mark {
-    margin-left: 0.12em;
-    color: var(--bad);
-    font-weight: 800;
-}
-.row {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    align-items: center;
-}
-.small {
-    font-size: 0.85rem;
-}
-.room-management :deep(.data-table .row) {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    align-items: center;
-}
-.room-management :deep(.data-table .small) {
-    font-size: 0.85rem;
-}
-.table-wrap {
-    width: 100%;
-    overflow-x: auto;
-    margin-top: 12px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-}
-table {
-    width: 100%;
-    border-collapse: collapse;
-    text-align: left;
-}
-th,
-td {
-    padding: 0.75rem 0.85rem;
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-}
-th {
-    color: var(--muted);
-    font-size: 0.78rem;
-}
-.table-actions {
-    display: flex;
-    gap: 6px;
-}
-.icon-action {
-    display: grid;
-    width: 34px;
-    height: 34px;
-    place-items: center;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: #fff;
-    cursor: pointer;
-}
-.icon-action svg {
-    width: 16px;
-    height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-}
-.icon-action.danger {
-    color: var(--bad);
-}
-.badge {
-    display: inline-block;
-    padding: 0.2rem 0.7rem;
-    border-radius: 999px;
-    background: var(--muted-bg);
-    color: var(--muted);
-    font-size: 0.78rem;
-    font-weight: 600;
-}
-.badge.good {
-    background: var(--good-bg);
-    color: var(--good);
-}
-.badge.warn {
-    background: var(--warn-bg);
-    color: var(--warn);
-}
-.err {
-    margin-bottom: 1rem;
-    padding: 0.8rem 1rem;
-    border-radius: 10px;
-    background: var(--bad-bg);
-    color: var(--bad);
-}
-@media (max-width: 650px) {
-    .room-management {
-        padding-top: 18px;
-    }
-}
-</style>

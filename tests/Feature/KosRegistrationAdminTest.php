@@ -127,6 +127,11 @@ class KosRegistrationAdminTest extends TestCase
     private function submitApplication(User $applicant, string $name = 'Kos Tinjau'): int
     {
         $response = $this->actingAs($applicant)->postJson('/api/kos', [
+            'district' => 'Coblong',
+            'village' => 'Dago',
+            'postal_code' => '40135',
+            'rental_periods' => ['monthly'],
+            'gender_type' => 'campur',
             'name' => $name,
             'address' => 'Jl. Tinjau 1',
             'city' => 'Bandung',

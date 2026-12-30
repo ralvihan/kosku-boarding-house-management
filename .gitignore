@@ -8,7 +8,7 @@ frontend/node_modules/
 dist/*
 backend/dist/*
 !backend/dist/.gitkeep
-kosku
+/kosku
 kosku.exe
 backend/kosku
 backend/kosku.exe

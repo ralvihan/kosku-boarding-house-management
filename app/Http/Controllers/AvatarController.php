@@ -25,4 +25,22 @@ class AvatarController extends Controller
 
         return response()->json(['data' => ['avatar_url' => $avatarUrl]]);
     }
+
+    public function cover(Request $request, AvatarService $avatars): JsonResponse
+    {
+        $validated = $request->validate([
+            'photo' => [
+                'required',
+                'file',
+                'image',
+                'mimes:jpg,jpeg,png,webp',
+                'max:2048',
+                'dimensions:max_width=4096,max_height=4096',
+            ],
+        ]);
+
+        $coverUrl = $avatars->replace($request->user(), $validated['photo'], 'cover_file');
+
+        return response()->json(['data' => ['cover_url' => $coverUrl]]);
+    }
 }

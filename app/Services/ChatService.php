@@ -182,6 +182,7 @@ class ChatService
                     'user_id' => $recipientId,
                     'kos_id' => $kosId,
                     'type' => 'chat',
+                    'actor_id' => $senderId,
                     'title' => $title,
                     'body' => $preview,
                     'link' => $link,
@@ -199,6 +200,7 @@ class ChatService
                     'title' => $title,
                     'body' => $preview,
                     'link' => $link,
+                    'actor_id' => $senderId,
                     'qty' => DB::raw('qty + 1'),
                     'created_at' => now(),
                 ]);

@@ -1,3 +1,7 @@
+import { pasangPesanValidasi } from '@/lib/pesanValidasi';
+import '@/lib/uiHints';
+import '@/lib/isiInput';
+import '@/lib/lindungiFoto';
 import { createInertiaApp } from '@inertiajs/vue3';
 import { initializeTheme } from '@/composables/useAppearance';
 import AppLayout from '@/layouts/AppLayout.vue';
@@ -8,10 +12,10 @@ import { initializeFlashToast } from '@/lib/flashToast';
 const appName = import.meta.env.VITE_APP_NAME || 'KosKu';
 
 void createInertiaApp({
-    title: (title) => (title ? `${appName} | ${title}` : appName),
+    title: (title) => (title ? `${title} - ${appName}` : appName),
     layout: (name) => {
         switch (true) {
-            case name === 'Welcome':
+            case ['Welcome', 'KosDetail', 'Error', 'Legal', 'Faq'].includes(name):
                 return null;
             case name.startsWith('auth/'):
                 return AuthLayout;
@@ -40,3 +44,13 @@ initializeTheme();
 
 // This will listen for flash toast data from the server...
 initializeFlashToast();
+
+
+
+
+
+
+
+
+pasangPesanValidasi();
+

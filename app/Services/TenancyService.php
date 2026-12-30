@@ -34,33 +34,32 @@ class TenancyService
      */
     public function residents(int $kosId, User $user): array
     {
-        $role = $this->authorize($kosId, $user, ['owner', 'resident']);
-        $query = DB::table('tenancies as t')
-            ->join('rooms as r', function ($join): void {
-                $join->on('r.id', '=', 't.room_id')->on('r.kos_id', '=', 't.kos_id');
+        $role = $this->authorize($kosId, $user, ['owner', 'manager', 'resident']);
+        $viewerId = (int) $user->id;
+
+        // Semua kamar ikut tampil, termasuk yang belum berpenghuni.
+        return DB::table('rooms as r')
+            ->leftJoin('tenancies as t', function ($join): void {
+                $join->on('t.room_id', '=', 'r.id')
+                    ->on('t.kos_id', '=', 'r.kos_id')
+                    ->where('t.status', '=', 'active');
             })
-            ->join('users as u', 'u.id', '=', 't.user_id')
-            ->where('t.kos_id', $kosId)
-            ->where('t.status', 'active')
+            ->leftJoin('users as u', 'u.id', '=', 't.user_id')
+            ->where('r.kos_id', $kosId)
             ->orderBy('r.number')
-            ->orderBy('u.name');
-        if ($role !== 'owner') {
-            $query->where('t.directory_hidden', false);
-        }
-
-        return $query->get(['r.number as room_number', 'u.name', 'u.avatar_file'])
-            ->map(static function (\stdClass $resident) use ($role): array {
+            ->orderBy('u.name')
+            ->get(['r.number as room_number', 't.user_id', 't.directory_hidden', 'u.name', 'u.avatar_file'])
+            ->map(static function (\stdClass $resident) use ($role, $viewerId): array {
                 $name = $resident->name;
-                if ($role !== 'owner') {
+                // Disensor hanya untuk sesama penghuni, dan hanya bila yang bersangkutan memilih sembunyi.
+                $masked = $name !== null
+                    && $role === 'resident'
+                    && (bool) $resident->directory_hidden
+                    && (int) $resident->user_id !== $viewerId;
+                if ($masked) {
                     $name = collect(preg_split('/\s+/', trim($name)) ?: [])
-                        ->map(static function (string $part): string {
-                            $length = mb_strlen($part);
-
-                            return $length === 0
-                                ? ''
-                                : mb_substr($part, 0, 1).str_repeat('*', max(3, $length - 1));
-                        })
                         ->filter()
+                        ->map(static fn (string $part): string => mb_substr($part, 0, 1).str_repeat('*', max(3, mb_strlen($part) - 1)))
                         ->implode(' ');
                 }
 
@@ -69,7 +68,7 @@ class TenancyService
                 return [
                     'name' => $name,
                     'room_number' => (string) $resident->room_number,
-                    'avatar_url' => preg_match('/\A[a-f0-9]{32}\.(?:jpg|png|webp)\z/', $avatar) === 1
+                    'avatar_url' => ! $masked && preg_match('/\A[a-f0-9]{32}\.(?:jpg|png|webp)\z/', $avatar) === 1
                         ? '/api/public/avatars/'.$avatar
                         : null,
                 ];
@@ -88,14 +87,22 @@ class TenancyService
         int $dueDay,
         ?int $monthlyPrice,
         int $depositAmount,
+        string $cycle = 'monthly',
     ): int {
         $this->authorize($kosId, $user, ['owner', 'manager']);
         $startDate = $this->parseDate($date);
         $endDate = null;
-        if ($leaseType === 'fixed') {
-            abort_unless($months >= 1 && $months <= 60, 422, 'Durasi kontrak harus 1-60 bulan.');
-            $endDate = $startDate->modify('+'.$months.' months')->format('Y-m-d');
+        // Harian/mingguan selalu berjangka. $months = jumlah hari, minggu, bulan, atau tahun sesuai $cycle.
+        $short = in_array($cycle, ['daily', 'weekly'], true);
+        if ($short) {
+            $leaseType = 'fixed';
         }
+        if ($leaseType === 'fixed') {
+            abort_unless($months >= 1 && $months <= 60, 422, 'Durasi kontrak harus 1-60.');
+            $unit = ['daily' => 'days', 'weekly' => 'weeks', 'monthly' => 'months', 'yearly' => 'years'][$cycle];
+            $endDate = $startDate->modify('+'.$months.' '.$unit)->format('Y-m-d');
+        }
+        $quantity = $short ? $months : 1;
 
         return DB::transaction(function () use (
             $kosId,
@@ -107,6 +114,9 @@ class TenancyService
             $monthlyPrice,
             $depositAmount,
             $endDate,
+            $cycle,
+            $short,
+            $quantity,
         ): int {
             $resident = DB::table('users')
                 ->whereRaw('LOWER(email) = ?', [mb_strtolower(trim($residentEmail))])
@@ -120,7 +130,7 @@ class TenancyService
                 ->where('r.id', $roomId)
                 ->where('r.kos_id', $kosId)
                 ->lockForUpdate()
-                ->first(['r.status', 'rt.price_monthly']);
+                ->first(['r.status', "rt.price_{$cycle} as price"]);
             abort_if($room === null, 404, 'Kamar tidak ditemukan.');
             abort_unless($room->status === 'available', 409, 'Kamar tidak tersedia.');
 
@@ -131,8 +141,10 @@ class TenancyService
                 ->exists();
             abort_if($activeTenancy, 409, 'Kamar sudah punya penghuni aktif.');
 
-            $price = $monthlyPrice ?? (int) $room->price_monthly;
-            abort_unless($price > 0, 422, 'Harga bulanan tidak valid.');
+            $offered = json_decode((string) DB::table('kos')->where('id', $kosId)->value('rental_periods'), true) ?: ['monthly'];
+            abort_unless(in_array($cycle, $offered, true), 422, 'Periode sewa ini tidak disediakan kos.');
+            $price = $monthlyPrice ?? (int) $room->price;
+            abort_unless($price > 0, 422, 'Isi harga untuk periode sewa ini di tipe kamar.');
             $membership = DB::table('kos_members')
                 ->where('kos_id', $kosId)
                 ->where('user_id', $resident->id)
@@ -158,6 +170,7 @@ class TenancyService
                     'lease_type' => $leaseType,
                     'due_day' => $dueDay,
                     'monthly_price' => $price,
+                    'billing_cycle' => $cycle,
                     'deposit_amount' => $depositAmount,
                     'deposit_status' => $depositAmount > 0 ? 'held' : 'none',
                     'status' => 'active',
@@ -173,8 +186,8 @@ class TenancyService
             DB::table('invoices')->insert([
                 'kos_id' => $kosId,
                 'tenancy_id' => $tenancyId,
-                'period' => $startDate->format('Y-m-01'),
-                'amount' => $price,
+                'period' => $startDate->format($short ? 'Y-m-d' : 'Y-m-01'),
+                'amount' => $price * $quantity,
                 'due_date' => $startDate->format('Y-m-d'),
                 'created_at' => now(),
             ]);
@@ -195,7 +208,7 @@ class TenancyService
                 ->where('id', $tenancyId)
                 ->where('kos_id', $kosId)
                 ->lockForUpdate()
-                ->first(['status', 'room_id', 'user_id', 'deposit_amount', 'end_date']);
+                ->first(['status', 'room_id', 'user_id', 'deposit_amount', 'end_date', 'billing_cycle']);
             abort_if($tenancy === null, 404, 'Sewa tidak ditemukan.');
             abort_unless($tenancy->status === 'active', 409, 'Sewa ini sudah tidak aktif.');
 
@@ -217,10 +230,13 @@ class TenancyService
             DB::table('rooms')->where('id', $tenancy->room_id)->where('kos_id', $kosId)
                 ->where('status', 'occupied')
                 ->update(['status' => 'available']);
-            DB::table('invoices')->where('tenancy_id', $tenancyId)->where('kos_id', $kosId)
-                ->where('status', 'unpaid')
-                ->where('period', '>', now()->startOfMonth()->toDateString())
-                ->update(['status' => 'cancelled']);
+            // Tagihan harian/mingguan adalah satu tagihan untuk seluruh masa inap, jangan dibatalkan otomatis.
+            if (! in_array($tenancy->billing_cycle, ['daily', 'weekly'], true)) {
+                DB::table('invoices')->where('tenancy_id', $tenancyId)->where('kos_id', $kosId)
+                    ->where('status', 'unpaid')
+                    ->where('period', '>', now()->startOfMonth()->toDateString())
+                    ->update(['status' => 'cancelled']);
+            }
 
             $activeTenancies = DB::table('tenancies')
                 ->where('kos_id', $kosId)
@@ -305,6 +321,7 @@ class TenancyService
                 $join->on('r.id', '=', 't.room_id')->on('r.kos_id', '=', 't.kos_id');
             })
             ->join('users as u', 'u.id', '=', 't.user_id')
+            ->leftJoin('room_types as rt', 'rt.id', '=', 'r.room_type_id')
             ->where('t.kos_id', $kosId);
         if ($userId !== null) {
             $query->where('t.user_id', $userId);
@@ -317,6 +334,7 @@ class TenancyService
             't.id',
             't.room_id',
             'r.number as room_number',
+            'rt.name as room_type_name',
             't.user_id',
             'u.name as resident_name',
             'u.avatar_file as resident_avatar_file',
@@ -327,6 +345,7 @@ class TenancyService
             't.lease_type',
             't.due_day',
             't.monthly_price',
+            't.billing_cycle',
             't.deposit_amount',
             't.deposit_status',
             't.status',
@@ -349,6 +368,7 @@ class TenancyService
                     'id' => (int) $tenancy->id,
                     'room_id' => (int) $tenancy->room_id,
                     'room_number' => (string) $tenancy->room_number,
+                    'room_type_name' => $tenancy->room_type_name,
                     'user_id' => (int) $tenancy->user_id,
                     'resident_name' => $tenancy->resident_name,
                     'resident_avatar_url' => preg_match('/\A[a-f0-9]{32}\.(?:jpg|png|webp)\z/', $avatar) === 1
@@ -362,6 +382,7 @@ class TenancyService
                     'lease_type' => $tenancy->lease_type,
                     'due_day' => (int) $tenancy->due_day,
                     'monthly_price' => (int) $tenancy->monthly_price,
+                    'billing_cycle' => $tenancy->billing_cycle,
                     'deposit_amount' => (int) $tenancy->deposit_amount,
                     'deposit_status' => $tenancy->deposit_status,
                     'status' => $tenancy->status,

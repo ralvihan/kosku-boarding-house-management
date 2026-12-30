@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
+import { Users } from '@lucide/vue';
+import DataKosong from '@/components/kosku/DataKosong.vue';
+import { konfirmasi } from '@/services/konfirmasi';
+import Flash from '@/components/kosku/Flash.vue';
+import { Head } from '@inertiajs/vue3';
+import { UserMinus } from '@lucide/vue';
+import DataTable from '@/components/kosku/DataTable.vue';
+import Potong from '@/components/kosku/Potong.vue';
+import UserIdentity from '@/components/kosku/UserIdentity.vue';
 import { ref } from 'vue';
 import { sessionApi as api } from '@/services/sessionApi';
 
@@ -29,12 +37,12 @@ async function invite() {
         error.value =
             exception instanceof Error
                 ? exception.message
-                : 'Kode undangan gagal dibuat.';
+                : 'Kode undangan tidak dapat dibuat. Silakan coba kembali.';
     }
 }
 
 async function remove(member: Member) {
-    if (!window.confirm(`Keluarkan ${member.name} sebagai pengelola?`)) return;
+    if (!await konfirmasi(`Keluarkan ${member.name} sebagai pengelola?`, 'Keluarkan')) return;
     error.value = '';
     message.value = '';
     busyId.value = member.user_id;
@@ -43,12 +51,12 @@ async function remove(member: Member) {
         members.value = members.value.filter(
             (current) => current.user_id !== member.user_id,
         );
-        message.value = `${member.name} sudah dikeluarkan dari kos.`;
+        message.value = `${member.name} telah dikeluarkan dari kos.`;
     } catch (exception) {
         error.value =
             exception instanceof Error
                 ? exception.message
-                : 'Pengelola gagal dikeluarkan.';
+                : 'Pengelola tidak dapat dikeluarkan. Silakan coba kembali.';
     } finally {
         busyId.value = null;
     }
@@ -58,28 +66,10 @@ async function remove(member: Member) {
 <template>
     <Head title="Pengelola kos" />
 
-    <main class="mx-auto w-full max-w-4xl space-y-5 p-4 md:p-8">
-        <header>
-            <Link :href="`/kos/${kosId}/dashboard`" class="text-sm underline">
-                Ringkasan kos
-            </Link>
-            <h1 class="mt-2 text-2xl font-semibold">Pengelola kos</h1>
-        </header>
+    <main class="mx-auto w-full max-w-none space-y-5 p-4 md:p-8">
 
-        <p
-            v-if="error"
-            role="alert"
-            class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-            {{ error }}
-        </p>
-        <p
-            v-if="message"
-            role="status"
-            class="rounded-lg border border-primary/30 bg-primary/10 p-3 text-sm"
-        >
-            {{ message }}
-        </p>
+        <Flash v-model="error" tone="bad" />
+        <Flash v-model="message" />
 
         <section class="space-y-3 rounded-xl border bg-card p-5">
             <h2 class="font-semibold">Undang pengelola</h2>
@@ -104,41 +94,38 @@ async function remove(member: Member) {
 
         <section class="space-y-3 rounded-xl border bg-card p-5">
             <h2 class="font-semibold">Anggota pengelola</h2>
-            <div
-                v-for="member in members"
-                :key="member.user_id"
-                class="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
-            >
-                <div class="min-w-0">
-                    <p class="truncate font-medium">{{ member.name }}</p>
-                    <p class="truncate text-sm text-muted-foreground">
-                        {{ member.email }}
-                        <span v-if="member.phone"> · {{ member.phone }}</span>
-                    </p>
+            <DataTable :items="members" :search-keys="['name', 'email', 'phone']" search-placeholder="Cari nama, email, atau nomor HP..." v-slot="{ items: baris }">
+                <div class="overflow-x-auto">
+                    <table class="w-full min-w-[700px] text-left text-sm">
+                        <thead class="bg-muted/50">
+                            <tr>
+                                <th class="p-3">Nama</th>
+                                <th class="p-3">Email</th>
+                                <th class="p-3">Nomor HP</th>
+                                <th class="mid p-3">Peran</th>
+                                <th class="mid p-3">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="member in baris" :key="member.user_id" class="border-t">
+                                <td class="p-3"><UserIdentity :name="member.name" :avatar-url="member.avatar_url ?? ''" /></td>
+                                <td class="p-3"><Potong :teks="member.email" :maks="28" /></td>
+                                <td class="p-3">{{ member.phone || '-' }}</td>
+                                <td class="mid p-3"><span class="badge">{{ member.role === 'owner' ? 'Pemilik' : 'Pengelola' }}</span></td>
+                                <td class="mid p-3">
+                                    <button v-if="member.role === 'manager'" type="button" class="icon-action" title="Keluarkan" :aria-label="`Keluarkan ${member.name}`" :disabled="busyId === member.user_id" @click="remove(member)">
+                                        <UserMinus class="size-4" />
+                                    </button>
+                                    <span v-else class="text-muted-foreground">-</span>
+                                </td>
+                            </tr>
+                            <tr v-if="!baris.length">
+                                <td colspan="5" class="p-8 text-center text-muted-foreground"><DataKosong :ikon="Users">Belum ada pengelola.</DataKosong></td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
-                <span class="rounded-full border px-3 py-1 text-xs">
-                    {{ member.role === 'owner' ? 'Pemilik' : 'Pengelola' }}
-                </span>
-                <button
-                    v-if="member.role === 'manager'"
-                    type="button"
-                    :disabled="busyId === member.user_id"
-                    class="min-h-9 rounded-full border border-destructive/40 px-4 text-sm text-destructive disabled:opacity-50"
-                    @click="remove(member)"
-                >
-                    {{
-                        busyId === member.user_id
-                            ? 'Mengeluarkan…'
-                            : 'Keluarkan'
-                    }}
-                </button>
-            </div>
-            <p
-                v-if="members.length === 0"
-                class="text-sm text-muted-foreground"
-            >
-                Belum ada pengelola.
-            </p>
+            </DataTable>
         </section>
     </main>
 </template>

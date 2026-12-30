@@ -11,7 +11,7 @@ use RuntimeException;
 
 class AvatarService
 {
-    public function replace(User $user, UploadedFile $photo): string
+    public function replace(User $user, UploadedFile $photo, string $column = 'avatar_file'): string
     {
         $extension = match (strtolower((string) $photo->getMimeType())) {
             'image/jpeg' => 'jpg',
@@ -30,15 +30,15 @@ class AvatarService
         $persisted = false;
 
         try {
-            $previous = DB::transaction(function () use ($user, $file): ?string {
+            $previous = DB::transaction(function () use ($user, $file, $column): ?string {
                 $previous = DB::table('users')
                     ->where('id', $user->id)
                     ->lockForUpdate()
-                    ->value('avatar_file');
+                    ->value($column);
 
                 $updated = DB::table('users')
                     ->where('id', $user->id)
-                    ->update(['avatar_file' => $file]);
+                    ->update([$column => $file]);
 
                 if ($updated !== 1) {
                     throw new RuntimeException('Profil pengguna tidak ditemukan.');
@@ -63,3 +63,5 @@ class AvatarService
         return '/api/public/avatars/'.$file;
     }
 }
+
+

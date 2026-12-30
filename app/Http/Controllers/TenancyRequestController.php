@@ -44,6 +44,11 @@ class TenancyRequestController extends Controller
         return response()->json(['data' => $requests->myRequests($kosId, $this->user($request))]);
     }
 
+    public function roomOptions(Request $request, int $kosId, TenancyRequestService $requests): JsonResponse
+    {
+        return response()->json(['data' => $requests->roomOptions($kosId, $this->user($request))]);
+    }
+
     public function create(
         Request $request,
         int $kosId,
@@ -51,7 +56,8 @@ class TenancyRequestController extends Controller
         NotificationService $notifications,
     ): JsonResponse {
         $input = $request->validate([
-            'type' => ['required', 'in:renew,checkout'],
+            'type' => ['required', 'in:renew,checkout,move'],
+            'room_id' => ['nullable', 'integer', 'required_if:type,move'],
             'months' => ['nullable', 'integer', 'min:1', 'max:24'],
             'end_date' => ['nullable', 'date_format:Y-m-d'],
         ]);
@@ -62,6 +68,7 @@ class TenancyRequestController extends Controller
             isset($input['months']) ? (int) $input['months'] : null,
             isset($input['end_date']) ? (string) $input['end_date'] : null,
             $notifications,
+            isset($input['room_id']) ? (int) $input['room_id'] : null,
         );
 
         return response()->json(['data' => ['id' => $id]], 201);
@@ -78,6 +85,7 @@ class TenancyRequestController extends Controller
             'proposed_price' => ['nullable', 'integer', 'min:1'],
             'note' => ['nullable', 'string', 'max:255'],
             'override' => ['nullable', 'boolean'],
+            'room_id' => ['nullable', 'integer'],
         ]);
         $requests->decide(
             $kosId,
@@ -87,6 +95,7 @@ class TenancyRequestController extends Controller
             isset($input['proposed_price']) ? (int) $input['proposed_price'] : null,
             isset($input['note']) ? (string) $input['note'] : null,
             (bool) ($input['override'] ?? false),
+            isset($input['room_id']) ? (int) $input['room_id'] : null,
         );
 
         return response()->noContent();

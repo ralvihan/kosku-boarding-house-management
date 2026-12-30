@@ -26,6 +26,7 @@ const props = withDefaults(
         metrics: Metrics;
         scope?: string;
         showKosCount?: boolean;
+        tayang?: [string, string][];
     }>(),
     {
         scope: 'Promosi',
@@ -37,15 +38,28 @@ const period = ref<'daily' | 'monthly'>('daily');
 const rows = computed(() =>
     period.value === 'daily' ? props.metrics.daily : props.metrics.monthly,
 );
-const maxCount = computed(() =>
-    Math.max(
-        1,
-        ...rows.value.flatMap((row) => [
-            row.views,
-            row.clicks,
-            row.submissions,
-        ]),
-    ),
+const hover = ref<number | null>(null);
+const tip = ref({ x: 0, y: 0, flip: false });
+
+function track(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = event.clientX - box.left;
+    const last = rows.value.length - 1;
+    hover.value = Math.min(last, Math.max(0, Math.floor((x / box.width) * rows.value.length)));
+    tip.value = { x, y: event.clientY - box.top, flip: x > box.width / 2 };
+}
+const step = computed(() => {
+    const highest = Math.max(1, ...rows.value.flatMap((row) => [row.views, row.clicks]));
+    const raw = highest / 4;
+    const power = 10 ** Math.floor(Math.log10(raw));
+    return Math.max(1, ([1, 2, 5, 10].find((unit) => unit * power >= raw) ?? 10) * power);
+});
+const top = computed(() => {
+    const highest = Math.max(1, ...rows.value.flatMap((row) => [row.views, row.clicks]));
+    return Math.ceil(highest / step.value) * step.value;
+});
+const ticks = computed(() =>
+    Array.from({ length: Math.round(top.value / step.value) + 1 }, (_, index) => index * step.value),
 );
 
 function number(value: number) {
@@ -59,8 +73,12 @@ function dateLabel(value: string) {
         : date.toLocaleDateString('id-ID', { month: 'short', year: '2-digit' });
 }
 
-function barWidth(value: number) {
-    return `${Math.max(0, (value / maxCount.value) * 100)}%`;
+function fullLabel(value: string) {
+    return new Date(`${value}T00:00:00`).toLocaleDateString('id-ID', { day: period.value === 'daily' ? 'numeric' : undefined, month: 'long', year: 'numeric' });
+}
+
+function percent(value: number) {
+    return `${Math.max(0, (value / top.value) * 100)}%`;
 }
 </script>
 
@@ -75,7 +93,11 @@ function barWidth(value: number) {
             <h2 class="mt-1 text-lg font-semibold">Ringkasan promosi</h2>
         </div>
 
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="flex flex-wrap gap-3 *:grow *:basis-full sm:*:basis-[calc(50%-0.75rem)] lg:*:basis-[calc(25%-0.75rem)]">
+            <article v-for="[label, nilai] in tayang" :key="label" class="rounded-xl border bg-card p-4 lg:!basis-[calc(50%-0.75rem)]">
+                <p class="text-sm text-muted-foreground">{{ label }}</p>
+                <p class="mt-1 text-2xl font-semibold">{{ nilai }}</p>
+            </article>
             <article v-if="showKosCount" class="rounded-xl border bg-card p-4">
                 <p class="text-sm text-muted-foreground">Kos yang mengajukan</p>
                 <p class="mt-1 text-2xl font-semibold">
@@ -137,63 +159,53 @@ function barWidth(value: number) {
                                 : '12 bulan terakhir'
                         }}
                     </p>
+                    <div class="mt-2 flex gap-4 text-sm text-muted-foreground">
+                        <span class="flex items-center gap-2"><i class="size-3 rounded-sm bg-primary" />Tayangan</span>
+                        <span class="flex items-center gap-2"><i class="size-3 rounded-sm bg-foreground" />Klik</span>
+                    </div>
                 </div>
-                <div
-                    class="flex gap-2"
-                    role="group"
-                    aria-label="Periode grafik promosi"
-                >
-                    <button
-                        type="button"
-                        class="rounded-full border px-3 py-1.5 text-sm"
-                        :aria-pressed="period === 'daily'"
-                        @click="period = 'daily'"
-                    >
-                        Harian
-                    </button>
-                    <button
-                        type="button"
-                        class="rounded-full border px-3 py-1.5 text-sm"
-                        :aria-pressed="period === 'monthly'"
-                        @click="period = 'monthly'"
-                    >
-                        Bulanan
-                    </button>
-                </div>
+                <select v-model="period" data-slot="select" aria-label="Periode grafik promosi" class="h-9 w-32 shrink-0 rounded-full border bg-card pl-3 text-sm" @change="hover = null">
+                    <option value="daily">Harian</option>
+                    <option value="monthly">Bulanan</option>
+                </select>
             </div>
 
-            <div v-if="rows.length" class="space-y-3">
-                <div
-                    v-for="row in rows"
-                    :key="row.date"
-                    class="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3 text-xs"
-                >
-                    <span class="text-muted-foreground">{{
-                        dateLabel(row.date)
-                    }}</span>
-                    <div class="space-y-1.5">
-                        <div class="h-2 overflow-hidden rounded-full bg-muted">
-                            <span
-                                class="block h-full rounded-full bg-primary"
-                                :style="{ width: barWidth(row.views) }"
-                            />
-                        </div>
-                        <div class="h-2 overflow-hidden rounded-full bg-muted">
-                            <span
-                                class="block h-full rounded-full bg-foreground"
-                                :style="{ width: barWidth(row.clicks) }"
-                            />
+            <template v-if="rows.length">
+                <div class="space-y-3">
+                    <div class="overflow-x-auto pt-3">
+                        <div class="min-w-[32rem]">
+                            <div class="flex gap-3">
+                                <div class="relative h-64 w-8 shrink-0 text-xs text-muted-foreground">
+                                    <span v-for="tick in ticks" :key="tick" class="absolute right-0 translate-y-1/2" :style="{ bottom: percent(tick) }">
+                                        {{ number(tick) }}
+                                    </span>
+                                </div>
+                                <div class="relative h-64 flex-1">
+                                    <span v-for="tick in ticks" :key="tick" class="absolute inset-x-0 border-t" :style="{ bottom: percent(tick) }" />
+                                    <div class="relative flex h-full" @mousemove="track" @mouseleave="hover = null">
+                                        <div v-for="(row, index) in rows" :key="row.date" class="flex h-full flex-1 items-end justify-center gap-1 rounded-md px-1" :class="{ 'bg-muted/50': hover === index }">
+                                            <span class="w-full max-w-7 rounded-t-md bg-primary transition-[height] duration-300" :style="{ height: percent(row.views) }" />
+                                            <span class="w-full max-w-7 rounded-t-md bg-foreground transition-[height] duration-300" :style="{ height: percent(row.clicks) }" />
+                                        </div>
+                                        <div v-if="hover !== null && rows[hover]" :style="{ left: `${tip.x}px`, top: `${tip.y}px`, transform: `translate(${tip.flip ? 'calc(-100% - 12px)' : '12px'}, -50%)` }" class="pointer-events-none absolute z-10 rounded-lg border bg-card px-3 py-2 text-xs whitespace-nowrap text-muted-foreground shadow-sm">
+                                            <strong class="text-foreground">{{ fullLabel(rows[hover].date) }}</strong>
+                                            <p>Tayangan: {{ number(rows[hover].views) }}</p>
+                                            <p>Klik: {{ number(rows[hover].clicks) }}</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="mt-2 flex pl-11 text-xs text-muted-foreground">
+                                <span v-for="row in rows" :key="row.date" class="flex-1 text-center">{{ dateLabel(row.date) }}</span>
+                            </div>
                         </div>
                     </div>
-                    <span class="min-w-24 text-right text-muted-foreground">
-                        {{ number(row.views) }} tayangan ·
-                        {{ number(row.clicks) }} klik
-                    </span>
                 </div>
-            </div>
+            </template>
             <p v-else class="text-sm text-muted-foreground">
                 Data grafik belum tersedia.
             </p>
         </section>
     </section>
 </template>
+

@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { Head, Link, router } from '@inertiajs/vue3';
-import { onMounted, ref } from 'vue';
+import { BellOff } from '@lucide/vue';
+import DataKosong from '@/components/kosku/DataKosong.vue';
+import Flash from '@/components/kosku/Flash.vue';
+import { Head, router } from '@inertiajs/vue3';
+import { computed, onMounted, ref } from 'vue';
+import NotifAvatar from '@/components/NotifAvatar.vue';
+import NotifText from '@/components/NotifText.vue';
+import { unread as lencana } from '@/lib/unread';
 import { sessionApi as api } from '@/services/sessionApi';
 
 type Notification = {
@@ -13,6 +19,7 @@ type Notification = {
     qty: number;
     is_read: boolean;
     created_at: string;
+    actor: { name: string; avatar_url: string | null } | null;
 };
 
 const items = ref<Notification[]>([]);
@@ -21,24 +28,49 @@ const hasMore = ref(false);
 const loading = ref(false);
 const error = ref('');
 
-const labels: Record<string, string> = {
-    chat: 'Obrolan',
-    announcement: 'Pengumuman',
-    payment: 'Pembayaran',
-    request: 'Persetujuan',
-    adjustment: 'Keringanan',
-};
-
-function relativeTime(value: string) {
-    const timestamp = new Date(value.replace(' ', 'T')).getTime();
-    const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-    if (seconds < 60) return 'Baru saja';
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes} menit lalu`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours} jam lalu`;
-    return new Date(timestamp).toLocaleDateString('id-ID');
+function toDate(value: string) {
+    return new Date(`${value.replace(' ', 'T')}Z`);
 }
+
+function daysAgo(date: Date) {
+    const today = new Date().setHours(0, 0, 0, 0);
+    const day = new Date(date).setHours(0, 0, 0, 0);
+    return Math.round((today - day) / 86400000);
+}
+
+function groupLabel(value: string) {
+    const date = toDate(value);
+    const days = daysAgo(date);
+    if (days <= 0) return 'Hari ini';
+    if (days === 1) return 'Kemarin';
+    if (days <= 7) return '7 hari terakhir';
+    if (days <= 30) return '30 hari terakhir';
+    return date.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+}
+
+function timeText(value: string) {
+    const date = toDate(value);
+    const days = daysAgo(date);
+    const clock = date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    if (days === 1) return clock;
+    if (days > 1) {
+        const day = date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+        return `${day}, ${clock}`;
+    }
+    const minutes = Math.floor(Math.max(0, Date.now() - date.getTime()) / 60000);
+    if (minutes < 1) return 'Baru saja';
+    if (minutes < 60) return `${minutes} menit lalu`;
+    return `${Math.floor(minutes / 60)} jam lalu`;
+}
+
+const groups = computed(() => {
+    const result = new Map<string, Notification[]>();
+    for (const notification of items.value) {
+        const label = groupLabel(notification.created_at);
+        result.set(label, [...(result.get(label) ?? []), notification]);
+    }
+    return [...result].map(([label, list]) => ({ label, list }));
+});
 
 async function loadPage(reset = false) {
     if (loading.value) return;
@@ -72,6 +104,7 @@ async function markRead(notification: Notification) {
         await api.post(`/me/notifications/${notification.id}/read`);
         notification.is_read = true;
         unread.value = Math.max(0, unread.value - notification.qty);
+        router.reload({ only: ['notificationUnread'] });
     } catch (exception) {
         error.value =
             exception instanceof Error
@@ -98,6 +131,7 @@ async function markAllRead() {
             notification.is_read = true;
         });
         unread.value = 0;
+        lencana.value = 0;
         router.reload({ only: ['notificationUnread'] });
     } catch (exception) {
         error.value =
@@ -107,89 +141,64 @@ async function markAllRead() {
     }
 }
 
-onMounted(async () => {
-    await loadPage(true);
-    if (unread.value === 0) return;
-
-    try {
-        await markAllRead();
-    } catch {
-        return;
-    }
-});
+onMounted(() => loadPage(true));
 </script>
 
 <template>
     <Head title="Notifikasi" />
 
-    <main class="mx-auto w-full max-w-4xl space-y-5 p-4 md:p-8">
+    <main class="mx-auto w-full max-w-none space-y-5 p-4 md:p-8">
         <header class="flex flex-wrap items-end justify-between gap-3">
             <div>
-                <Link href="/dashboard" class="text-sm underline">
-                    Dashboard
-                </Link>
-                <h1 class="mt-2 text-2xl font-semibold">Notifikasi</h1>
                 <p class="text-sm text-muted-foreground">
                     {{ unread }} belum dibaca
                 </p>
             </div>
             <button
-                v-if="unread > 0"
                 type="button"
-                class="min-h-9 rounded-full border px-4 text-sm"
+                class="min-h-9 rounded-full border bg-card px-4 text-sm font-medium disabled:opacity-50"
+                :disabled="!unread"
                 @click="markAllRead"
             >
-                Tandai semua dibaca
+                Baca semua
             </button>
         </header>
 
-        <p
-            v-if="error"
-            role="alert"
-            class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-            {{ error }}
-        </p>
+        <Flash v-model="error" tone="bad" />
 
-        <section class="space-y-2 rounded-xl border bg-card p-4 md:p-5">
-            <button
-                v-for="notification in items"
-                :key="notification.id"
-                type="button"
-                class="flex w-full items-start gap-3 rounded-lg p-3 text-left hover:bg-muted/60"
-                :class="notification.is_read ? '' : 'bg-primary/5'"
-                @click="openNotification(notification)"
-            >
-                <span
-                    class="w-24 shrink-0 pt-0.5 text-xs font-semibold text-primary"
+        <section class="space-y-5">
+            <div v-for="group in groups" :key="group.label" class="space-y-2">
+                <h2 class="text-sm font-semibold">{{ group.label }}</h2>
+                <button
+                    v-for="notification in group.list"
+                    :key="notification.id"
+                    type="button"
+                    class="flex w-full items-start gap-3 rounded-xl border p-4 text-left"
+                    :class="notification.is_read ? 'bg-card hover:border-foreground/30' : 'border-blue-200 bg-blue-50 hover:border-blue-400 dark:border-blue-900 dark:bg-blue-950/50'"
+                    @click="openNotification(notification)"
                 >
-                    {{ labels[notification.type] ?? 'Aktivitas' }}
-                </span>
-                <span class="grid min-w-0 flex-1 gap-1">
-                    <strong class="text-sm">{{ notification.title }}</strong>
-                    <span class="truncate text-sm text-muted-foreground">
-                        {{ notification.body }}
+                    <NotifAvatar :type="notification.type" :actor="notification.actor" />
+                    <span class="grid min-w-0 flex-1 gap-1">
+                        <NotifText :item="notification" />
+                        <small class="text-xs text-muted-foreground">
+                            {{ timeText(notification.created_at) }}
+                            <template v-if="notification.qty > 1">
+                                · {{ notification.qty }} kejadian
+                            </template>
+                        </small>
                     </span>
-                    <small class="text-xs text-muted-foreground">
-                        {{ relativeTime(notification.created_at) }}
-                        <template v-if="notification.qty > 1">
-                            · {{ notification.qty }} kejadian
-                        </template>
-                    </small>
-                </span>
-                <span
-                    v-if="!notification.is_read"
-                    class="mt-1.5 size-2 shrink-0 rounded-full bg-destructive"
-                    aria-label="Belum dibaca"
-                />
-            </button>
+                    <span
+                        v-if="!notification.is_read"
+                        class="mt-1.5 size-2 shrink-0 rounded-full bg-blue-600"
+                        aria-label="Belum dibaca"
+                    />
+                </button>
+            </div>
 
-            <p
+            <div
                 v-if="items.length === 0 && !loading"
                 class="p-8 text-center text-sm text-muted-foreground"
-            >
-                Belum ada notifikasi.
-            </p>
+            ><DataKosong :ikon="BellOff">Belum ada notifikasi.</DataKosong></div>
             <button
                 v-if="hasMore"
                 type="button"
@@ -208,3 +217,4 @@ onMounted(async () => {
         </section>
     </main>
 </template>
+

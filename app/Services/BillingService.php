@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\User;
 use DateTimeImmutable;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -13,9 +14,6 @@ class BillingService
 {
     private const OPEN_STATUSES = ['unpaid', 'pending_verification', 'partial'];
 
-    /**
-     * @return array<int, array<string, mixed>>
-     */
     public function invoices(
         int $kosId,
         User $user,
@@ -148,9 +146,17 @@ class BillingService
                     $query->whereNull('end_date')->orWhere('end_date', '>=', $firstDay);
                 })
                 ->lockForUpdate()
-                ->get(['id', 'due_day', 'monthly_price']);
+                ->whereIn('billing_cycle', ['monthly', 'yearly'])
+                ->get(['id', 'due_day', 'monthly_price', 'billing_cycle', 'start_date', 'end_date']);
             $created = 0;
             foreach ($tenancies as $tenancy) {
+                if ($tenancy->billing_cycle === 'yearly' && substr((string) $tenancy->start_date, 5, 2) !== $first->format('m')) {
+                    continue;
+                }
+                if ($tenancy->billing_cycle === 'yearly' && $tenancy->end_date !== null
+                    && $tenancy->end_date <= $first->format('Y-m').substr((string) $tenancy->start_date, 7, 3)) {
+                    continue;
+                }
                 $exists = DB::table('invoices')
                     ->where('tenancy_id', $tenancy->id)
                     ->where('period', $firstDay)
@@ -222,8 +228,8 @@ class BillingService
                     $user->id,
                     'payment',
                     'Pembayaran menunggu konfirmasi',
-                    'Ada pembayaran baru yang menunggu konfirmasi.',
-                    '/kos/'.$kosId.'/billing',
+                    $user->name.' mengirim bukti transfer Rp'.number_format($amount, 0, ',', '.').' untuk kamar '.DB::table('rooms')->where('id', DB::table('tenancies')->join('invoices', 'invoices.tenancy_id', '=', 'tenancies.id')->where('invoices.id', $invoiceId)->value('tenancies.room_id'))->value('number').'. Periksa buktinya lalu konfirmasi.',
+                    '/kos/'.$kosId.'/billing/'.$paymentId.'/pembayaran',
                 );
 
                 return $paymentId;
@@ -238,34 +244,55 @@ class BillingService
         }
     }
 
-    public function recordCash(int $kosId, int $invoiceId, User $user, int $amount, ?string $note): int
+    public function recordCash(int $kosId, int $invoiceId, User $user, int $amount, ?string $note, UploadedFile $proof): int
     {
         $this->authorize($kosId, $user, ['owner', 'manager']);
+        $extension = match ($proof->getMimeType()) {
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            'application/pdf' => 'pdf',
+            default => null,
+        };
+        abort_if($extension === null, 422, 'Bukti harus berupa JPG, PNG, WEBP, atau PDF.');
+        $fileName = bin2hex(random_bytes(16)).'.'.$extension;
+        $stored = false;
 
-        return DB::transaction(function () use ($kosId, $invoiceId, $user, $amount, $note): int {
-            $invoice = $this->invoiceState($kosId, $invoiceId);
-            $this->assertPayable($invoice, $amount);
+        try {
+            $paymentId = DB::transaction(function () use ($kosId, $invoiceId, $user, $amount, $note, $proof, $fileName, &$stored): int {
+                $invoice = $this->invoiceState($kosId, $invoiceId);
+                $this->assertPayable($invoice, $amount);
+                if (Storage::disk('local')->putFileAs('payment-proofs', $proof, $fileName) === false) {
+                    throw new RuntimeException('Bukti pembayaran gagal disimpan.');
+                }
+                $stored = true;
 
-            $paymentId = (int) DB::table('payments')->insertGetId([
-                'kos_id' => $kosId,
-                'invoice_id' => $invoiceId,
-                'amount' => $amount,
-                'method' => 'cash',
-                'note' => $note === null ? null : trim($note),
-                'status' => 'confirmed',
-                'confirmed_by' => $user->id,
-                'confirmed_at' => now(),
-                'created_at' => now(),
-            ]);
-            $this->recalculate($kosId, $invoiceId);
+                $paymentId = (int) DB::table('payments')->insertGetId([
+                    'kos_id' => $kosId,
+                    'invoice_id' => $invoiceId,
+                    'amount' => $amount,
+                    'method' => 'cash',
+                    'proof_url' => $fileName,
+                    'note' => $note === null ? null : trim($note),
+                    'status' => 'confirmed',
+                    'confirmed_by' => $user->id,
+                    'confirmed_at' => now(),
+                    'created_at' => now(),
+                ]);
+                $this->recalculate($kosId, $invoiceId);
+
+                return $paymentId;
+            });
+            $stored = false;
 
             return $paymentId;
-        });
+        } finally {
+            if ($stored) {
+                Storage::disk('local')->delete('payment-proofs/'.$fileName);
+            }
+        }
     }
 
-    /**
-     * @return array{id: int, status: string}
-     */
     public function adjustInvoice(
         int $kosId,
         int $invoiceId,
@@ -333,9 +360,54 @@ class BillingService
         });
     }
 
-    /**
-     * @return array<int, array<string, mixed>>
-     */
+    public function requestAdjustment(int $kosId, int $invoiceId, User $user, string $type, ?int $amount, ?string $promisedDate, string $reason, NotificationService $notifications): int
+    {
+        $this->authorize($kosId, $user, ['resident']);
+        $reason = trim($reason);
+        abort_unless($reason !== '', 422, 'Alasan wajib diisi.');
+
+        return DB::transaction(function () use ($kosId, $invoiceId, $user, $type, $amount, $promisedDate, $reason, $notifications): int {
+            $invoice = $this->invoiceState($kosId, $invoiceId);
+            abort_unless((int) $invoice->user_id === $user->id, 403, 'Ini bukan tagihan kamu.');
+            abort_unless(in_array($invoice->status, self::OPEN_STATUSES, true), 409, 'Tagihan sudah selesai atau dibatalkan.');
+            abort_if(DB::table('invoice_adjustments')->where('invoice_id', $invoiceId)->where('status', 'pending')->exists(), 409, 'Masih ada ajuan yang menunggu keputusan.');
+
+            if ($type === 'extend') {
+                abort_unless($promisedDate !== null && $promisedDate > (string) ($invoice->promised_date ?? $invoice->due_date), 422, 'Tanggal janji harus setelah jatuh tempo saat ini.');
+            } else {
+                $remaining = (int) $invoice->amount - (int) $invoice->reduced - (int) $invoice->paid;
+                abort_unless($amount !== null && $amount > 0 && $amount <= $remaining, 422, 'Nominal potongan harus antara 1 dan sisa tagihan.');
+            }
+
+            $id = (int) DB::table('invoice_adjustments')->insertGetId([
+                'kos_id' => $kosId,
+                'invoice_id' => $invoiceId,
+                'type' => $type,
+                'amount' => $type === 'reduce' ? $amount : 0,
+                'promised_date' => $type === 'extend' ? $promisedDate : null,
+                'reason' => $reason,
+                'status' => 'pending',
+                'requested_by' => $user->id,
+                'created_at' => now(),
+            ]);
+            $notifications->notifyKosStaff($kosId, $user->id, 'adjustment', 'Ajuan keringanan baru', $user->name.' mengajukan '.($type === 'extend' ? 'tunda bayar sampai '.Carbon::parse($promisedDate)->locale('id')->translatedFormat('j F Y') : 'potongan Rp '.number_format((int) $amount, 0, ',', '.')).'. Alasan: '.$reason, '/kos/'.$kosId.'/approvals/adjustment/'.$id);
+
+            return $id;
+        });
+    }
+
+    public function myAdjustments(int $kosId, User $user): array
+    {
+        $this->authorize($kosId, $user, ['resident']);
+
+        return DB::table('invoice_adjustments as a')
+            ->join('invoices as i', 'i.id', '=', 'a.invoice_id')
+            ->join('tenancies as t', 't.id', '=', 'i.tenancy_id')
+            ->where('a.kos_id', $kosId)->where('t.user_id', $user->id)->where('t.status', 'active')
+            ->orderByDesc('a.id')->limit(50)
+            ->get(['a.id', 'a.invoice_id', 'i.period', 'a.type', 'a.amount', 'a.promised_date', 'a.status', 'a.reason', 'a.created_at'])->all();
+    }
+
     public function adjustments(int $kosId, User $user, ?string $status = null): array
     {
         $this->authorize($kosId, $user, ['owner', 'manager']);
@@ -362,6 +434,7 @@ class BillingService
                 'a.reason',
                 'a.status',
                 'u.name as resident_name',
+                'u.avatar_file',
                 'r.number as room_number',
                 'requester.name as requested_by',
                 'a.created_at',
@@ -381,6 +454,7 @@ class BillingService
                 'reason' => $adjustment->reason,
                 'status' => $adjustment->status,
                 'resident_name' => $adjustment->resident_name,
+                'resident_avatar_url' => preg_match('/\A[a-f0-9]{32}\.(?:jpg|png|webp)\z/', (string) ($adjustment->avatar_file)) === 1 ? '/api/public/avatars/'.$adjustment->avatar_file : null,
                 'room_number' => (string) $adjustment->room_number,
                 'requested_by' => $adjustment->requested_by,
                 'created_at' => (string) $adjustment->created_at,
@@ -466,9 +540,6 @@ class BillingService
         });
     }
 
-    /**
-     * @return array<int, array<string, mixed>>
-     */
     public function payments(int $kosId, User $user, ?string $status = null): array
     {
         $this->authorize($kosId, $user, ['owner', 'manager']);
@@ -476,9 +547,6 @@ class BillingService
         return $this->paymentList($kosId, $status);
     }
 
-    /**
-     * @return array<int, array<string, mixed>>
-     */
     public function myPayments(int $kosId, User $user): array
     {
         $this->authorize($kosId, $user, ['resident']);
@@ -486,9 +554,6 @@ class BillingService
         return $this->paymentList($kosId, null, $user->id);
     }
 
-    /**
-     * @return array<int, array<string, mixed>>
-     */
     private function paymentList(int $kosId, ?string $status, ?int $residentId = null): array
     {
         $query = DB::table('payments as p')
@@ -552,9 +617,6 @@ class BillingService
             ->all();
     }
 
-    /**
-     * @return array{path: string, mime: string}
-     */
     public function proof(int $kosId, int $paymentId, User $user): array
     {
         $role = $this->authorize($kosId, $user, ['owner', 'manager', 'resident']);
@@ -660,9 +722,6 @@ class BillingService
         $this->recalculate($kosId, $invoiceId);
     }
 
-    /**
-     * @param  array<int, string>  $roles
-     */
     private function authorize(int $kosId, User $user, array $roles): string
     {
         $role = DB::table('kos_members')

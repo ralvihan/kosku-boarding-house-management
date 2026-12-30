@@ -43,7 +43,11 @@ class KosManagementController extends Controller
             'description' => ['nullable', 'string', 'max:20000'],
             'address' => ['required', 'string', 'max:255'],
             'city' => ['required', 'string', 'max:100'],
-            'district' => ['nullable', 'string', 'max:100'],
+            'district' => ['required', 'string', 'max:100'],
+            'village' => ['required', 'string', 'max:100'],
+            'postal_code' => ['required', 'digits:5'],
+            'rental_periods' => ['required', 'array', 'min:1'],
+            'rental_periods.*' => ['distinct', 'in:daily,weekly,monthly,yearly'],
             'gender_type' => ['required', 'in:putra,putri,campur'],
             'rules' => ['nullable', 'string', 'max:20000'],
             'facilities' => ['nullable', 'array', 'max:40'],
@@ -92,6 +96,13 @@ class KosManagementController extends Controller
             'kos' => $management['kos'],
             'role' => $management['role'],
             'summary' => $kos->summary($kosId, $user),
+            'ratings' => \Illuminate\Support\Facades\DB::table('reviews')
+                ->where('kos_id', $kosId)
+                ->where('is_visible', true)
+                ->select('rating')
+                ->selectRaw('COUNT(*) AS total')
+                ->groupBy('rating')
+                ->pluck('total', 'rating'),
         ]);
     }
 

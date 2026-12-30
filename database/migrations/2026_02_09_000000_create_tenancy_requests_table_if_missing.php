@@ -16,7 +16,11 @@ return new class extends Migration
             $table->id();
             $table->unsignedBigInteger('kos_id');
             $table->unsignedBigInteger('tenancy_id');
-            $table->enum('type', ['renew', 'checkout']);
+            $table->enum('type', ['renew', 'checkout', 'move']);
+            $table->unsignedBigInteger('target_room_type_id')->nullable();
+            $table->unsignedBigInteger('target_room_id')->nullable();
+            $table->string('from_room_number', 20)->nullable();
+            $table->string('to_room_number', 20)->nullable();
             $table->unsignedSmallInteger('requested_months')->nullable();
             $table->date('requested_end_date')->nullable();
             $table->unsignedBigInteger('proposed_price')->nullable();

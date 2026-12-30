@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { Head, Link, router } from '@inertiajs/vue3';
+import { MessagesSquare } from '@lucide/vue';
+import DataKosong from '@/components/kosku/DataKosong.vue';
+import { keDate } from '@/lib/waktu';
+import Flash from '@/components/kosku/Flash.vue';
+import { Head, router } from '@inertiajs/vue3';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { sessionApi as api } from '@/services/sessionApi';
 
@@ -39,9 +43,7 @@ const rows = computed<ChatRow[]>(() => {
     const output: ChatRow[] = [];
     let currentDay = '';
     for (const message of messages.value) {
-        const day = new Date(
-            message.created_at.replace(' ', 'T'),
-        ).toLocaleDateString('id-ID', { dateStyle: 'full' });
+        const day = keDate(message.created_at).toLocaleDateString('id-ID', { dateStyle: 'full' });
         if (day !== currentDay) {
             currentDay = day;
             output.push({ kind: 'day', key: `day-${message.id}`, label: day });
@@ -107,7 +109,7 @@ async function poll() {
         error.value =
             exception instanceof Error
                 ? exception.message
-                : 'Obrolan gagal diperbarui.';
+                : 'Obrolan tidak dapat diperbarui. Silakan coba kembali.';
     } finally {
         polling = false;
     }
@@ -131,7 +133,7 @@ async function loadOlder() {
         error.value =
             exception instanceof Error
                 ? exception.message
-                : 'Riwayat obrolan gagal dimuat.';
+                : 'Riwayat obrolan tidak dapat dimuat. Silakan coba kembali.';
     } finally {
         loadingOlder.value = false;
     }
@@ -153,7 +155,7 @@ async function send() {
         error.value =
             exception instanceof Error
                 ? exception.message
-                : 'Pesan gagal dikirim.';
+                : 'Pesan tidak dapat dikirim. Silakan coba kembali.';
     } finally {
         sending.value = false;
     }
@@ -172,7 +174,7 @@ function onVisibilityChange() {
             error.value =
                 exception instanceof Error
                     ? exception.message
-                    : 'Notifikasi obrolan gagal diperbarui.';
+                    : 'Notifikasi obrolan tidak dapat diperbarui. Silakan coba kembali.';
         });
     }
 }
@@ -185,7 +187,7 @@ onMounted(async () => {
         error.value =
             exception instanceof Error
                 ? exception.message
-                : 'Notifikasi obrolan gagal diperbarui.';
+                : 'Notifikasi obrolan tidak dapat diperbarui. Silakan coba kembali.';
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
     pollTimer = setInterval(() => void poll(), 4000);
@@ -201,34 +203,10 @@ onBeforeUnmount(() => {
     <Head :title="`Obrolan - ${kosName}`" />
 
     <main
-        class="mx-auto flex h-[calc(100dvh-5rem)] w-full max-w-5xl flex-col gap-4 p-4 md:p-8"
+        class="mx-auto flex h-[calc(100dvh-10rem)] w-full max-w-none flex-col gap-4 p-4 md:p-8"
     >
-        <header class="flex items-center justify-between gap-3">
-            <div>
-                <Link href="/dashboard" class="text-sm underline">
-                    Dashboard
-                </Link>
-                <h1 class="mt-2 text-2xl font-semibold">
-                    Obrolan {{ kosName }}
-                </h1>
-                <p class="text-sm text-muted-foreground">
-                    Pemilik, pengelola, dan penghuni aktif dapat mengirim pesan.
-                </p>
-            </div>
-            <span
-                class="rounded-full border px-3 py-1 text-xs text-muted-foreground"
-            >
-                Memperbarui otomatis
-            </span>
-        </header>
 
-        <p
-            v-if="error"
-            role="alert"
-            class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-            {{ error }}
-        </p>
+        <Flash v-model="error" tone="bad" />
 
         <section
             class="flex min-h-0 flex-1 flex-col rounded-xl border bg-card p-3 md:p-5"
@@ -246,12 +224,10 @@ onBeforeUnmount(() => {
                 >
                     {{ loadingOlder ? 'Memuat…' : 'Muat pesan sebelumnya' }}
                 </button>
-                <p
+                <div
                     v-if="messages.length === 0"
                     class="m-auto text-center text-sm text-muted-foreground"
-                >
-                    Belum ada obrolan. Sapa dulu yuk!
-                </p>
+                ><DataKosong :ikon="MessagesSquare">Belum ada obrolan. Sapa dulu yuk!</DataKosong></div>
                 <template v-for="row in rows" :key="row.key">
                     <div v-if="row.kind === 'day'" class="my-2 text-center">
                         <span
@@ -282,7 +258,7 @@ onBeforeUnmount(() => {
                                     v-if="row.message.sender_role"
                                     class="font-normal opacity-70"
                                 >
-                                    · {{ row.message.sender_role }}
+                                    · {{ { owner: 'Pemilik', manager: 'Pengelola', resident: 'Penghuni' }[row.message.sender_role] ?? row.message.sender_role }}
                                 </span>
                             </p>
                             <p class="text-sm">{{ row.message.body }}</p>
@@ -290,12 +266,7 @@ onBeforeUnmount(() => {
                                 class="mt-1 block text-right text-[11px] opacity-70"
                             >
                                 {{
-                                    new Date(
-                                        row.message.created_at.replace(
-                                            ' ',
-                                            'T',
-                                        ),
-                                    ).toLocaleTimeString('id-ID', {
+                                    keDate(row.message.created_at).toLocaleTimeString('id-ID', {
                                         hour: '2-digit',
                                         minute: '2-digit',
                                     })
@@ -315,8 +286,8 @@ onBeforeUnmount(() => {
                     rows="1"
                     maxlength="2000"
                     aria-label="Pesan"
-                    placeholder="Tulis pesan… (Enter untuk kirim)"
-                    class="max-h-36 min-h-11 min-w-0 flex-1 resize-y rounded-lg border bg-background px-3 py-2 text-sm"
+                    placeholder="Tulis pesan…"
+                    class="block max-h-36 min-h-11! min-w-0 flex-1 resize-none field-sizing-content rounded-lg! py-[11px]! text-sm leading-5"
                     @keydown="onKeydown"
                 />
                 <button

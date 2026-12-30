@@ -1,6 +1,20 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { DoorOpen, ReceiptText, Wallet } from '@lucide/vue';
+import DataKosong from '@/components/kosku/DataKosong.vue';
+import DashboardPenghuni from '@/components/kosku/DashboardPenghuni.vue';
+import InputRupiah from '@/components/kosku/InputRupiah.vue';
+import PengajuanDaftar from '@/components/kosku/PengajuanDaftar.vue';
+import PengajuanForm from '@/components/kosku/PengajuanForm.vue';
+import DataTable from '@/components/kosku/DataTable.vue';
+import Jejak from '@/components/Jejak.vue';
+import { Eye } from '@lucide/vue';
+import { nada } from '@/lib/status';
+import { tanggal, jam, periode } from '@/lib/waktu';
+import Flash from '@/components/kosku/Flash.vue';
+import { rupiah } from '@/services/format';
+import { periodOf } from '@/lib/kosForm';
+import { Head, Link, usePage } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
 import { sessionApi as api } from '@/services/sessionApi';
 
 type Tenancy = {
@@ -9,6 +23,7 @@ type Tenancy = {
     start_date: string;
     end_date: string | null;
     lease_type: string;
+    billing_cycle: string;
     due_day: number;
     monthly_price: number;
     deposit_amount: number;
@@ -56,6 +71,7 @@ const props = defineProps<{
     invoices: Invoice[];
     payments: Payment[];
     requests: TenancyRequest[];
+    roomType: string | null;
 }>();
 const today = (() => {
     const date = new Date();
@@ -66,7 +82,6 @@ const today = (() => {
 const hidden = ref(props.tenancies.some((tenancy) => tenancy.directory_hidden));
 const invoices = ref([...props.invoices]);
 const payments = ref([...props.payments]);
-const requests = ref([...props.requests]);
 const error = ref('');
 const message = ref('');
 const saving = ref(false);
@@ -74,15 +89,6 @@ const payingInvoiceId = ref<number | null>(null);
 const paymentAmount = ref(0);
 const proofFile = ref<File | null>(null);
 const uploading = ref(false);
-const requestType = ref(
-    props.tenancies[0]?.lease_type === 'fixed' ? 'renew' : 'checkout',
-);
-const requestMonths = ref(3);
-const requestedEndDate = ref(today);
-const submittingRequest = ref(false);
-
-const rupiah = (amount: number) => `Rp${amount.toLocaleString('id-ID')}`;
-
 function chooseProof(event: Event) {
     proofFile.value = (event.target as HTMLInputElement).files?.[0] ?? null;
 }
@@ -97,7 +103,7 @@ function startPayment(invoice: Invoice) {
 
 async function submitPayment(invoice: Invoice) {
     if (!proofFile.value) {
-        error.value = 'Pilih bukti transfer terlebih dahulu.';
+        error.value = 'Silakan pilih bukti transfer terlebih dahulu.';
         return;
     }
 
@@ -113,7 +119,7 @@ async function submitPayment(invoice: Invoice) {
             form,
         );
         message.value =
-            'Bukti pembayaran terkirim. Tagihan berubah setelah pembayaran dikonfirmasi pengelola.';
+            'Bukti pembayaran berhasil dikirim. Status tagihan akan diperbarui setelah dikonfirmasi oleh pengelola.';
         payingInvoiceId.value = null;
         proofFile.value = null;
         const [invoiceResult, paymentResult] = await Promise.all([
@@ -126,36 +132,12 @@ async function submitPayment(invoice: Invoice) {
         error.value =
             exception instanceof Error
                 ? exception.message
-                : 'Bukti pembayaran gagal dikirim.';
+                : 'Bukti pembayaran tidak dapat dikirim. Silakan coba kembali.';
     } finally {
         uploading.value = false;
     }
 }
 
-async function submitRequest() {
-    error.value = '';
-    message.value = '';
-    submittingRequest.value = true;
-    try {
-        await api.post(`/kos/${props.kosId}/my/requests`, {
-            type: requestType.value,
-            months: requestType.value === 'renew' ? requestMonths.value : null,
-            end_date:
-                requestType.value === 'checkout'
-                    ? requestedEndDate.value
-                    : null,
-        });
-        message.value = 'Pengajuan terkirim ke pengelola.';
-        requests.value = await api.get(`/kos/${props.kosId}/my/requests`);
-    } catch (exception) {
-        error.value =
-            exception instanceof Error
-                ? exception.message
-                : 'Pengajuan gagal dikirim.';
-    } finally {
-        submittingRequest.value = false;
-    }
-}
 async function saveVisibility() {
     error.value = '';
     message.value = '';
@@ -165,93 +147,96 @@ async function saveVisibility() {
             hidden: hidden.value,
         });
         message.value = hidden.value
-            ? 'Namamu disembunyikan dari direktori penghuni.'
-            : 'Namamu ditampilkan di direktori penghuni.';
+            ? 'Nama Anda disembunyikan dari direktori penghuni.'
+            : 'Nama Anda ditampilkan di direktori penghuni.';
     } catch (exception) {
         error.value =
             exception instanceof Error
                 ? exception.message
-                : 'Pengaturan privasi gagal disimpan.';
+                : 'Pengaturan privasi tidak dapat disimpan. Silakan coba kembali.';
     } finally {
         saving.value = false;
     }
 }
+const halaman = computed(() => usePage().url.match(/\/my-tenancy(?:\/(\w+))?(?:\/(\d+))?/));
+const tabs: Record<string, string> = { bills: 'tagihan', payments: 'pembayaran', requests: 'ajuan', privacy: 'privasi' };
+const tab = computed(() => tabs[halaman.value?.[1] ?? ''] ?? 'sewa');
+const judul = computed(() => ({ sewa: 'Dashboard', tagihan: 'Tagihan', pembayaran: 'Riwayat bayar', ajuan: 'Pengajuan', privasi: 'Privasi' } as Record<string, string>)[tab.value] ?? 'Dashboard');
+const daftar = computed(() => `/properties/${usePage().props.currentKos?.slug ?? props.kosId}/my-tenancy/bills`);
+const ajuan = computed(() => daftar.value.replace(/bills$/, 'requests'));
+const membuat = computed(() => usePage().url.includes('/my-tenancy/requests/create'));
+const dipilih = computed(() => invoices.value.find((i) => i.id === Number(halaman.value?.[2])));
+const statusTagihan = (i: Invoice) =>
+    i.has_pending_payment || i.status === 'pending_verification' ? 'Menunggu verifikasi'
+        : ({ paid: 'Lunas', partial: 'Dibayar sebagian', waived: 'Dipotong penuh', cancelled: 'Dibatalkan' } as Record<string, string>)[i.status] ?? (i.overdue ? 'Terlambat' : 'Belum dibayar');
+const nadaTagihan = (i: Invoice) => ({ 'Menunggu verifikasi': 'warn', Lunas: 'good', 'Dipotong penuh': 'good', Terlambat: 'bad' } as Record<string, string>)[statusTagihan(i)] ?? '';
+const baris = computed(() => invoices.value.map((i) => ({ ...i, keadaan: statusTagihan(i), bulan: periode(i.period) })));
+
 </script>
 
 <template>
-    <Head title="Sewa saya" />
+    <Head :title="`${judul} ${(usePage().props.currentKos as { name: string } | null)?.name ?? ''}`" />
 
-    <main class="mx-auto w-full max-w-3xl space-y-5 p-4 md:p-8">
-        <header>
-            <Link :href="`/kos/${kosId}/residents`" class="text-sm underline">
-                Direktori penghuni
-            </Link>
-            <h1 class="mt-3 text-2xl font-semibold">Sewa saya</h1>
-        </header>
+    <main class="mx-auto w-full max-w-none space-y-5 p-4 md:p-8">
 
-        <p
-            v-if="error"
-            role="alert"
-            class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-            {{ error }}
-        </p>
-        <p
-            v-if="message"
-            role="status"
-            class="rounded-lg border border-primary/30 bg-primary/10 p-3 text-sm"
-        >
-            {{ message }}
-        </p>
+        <Flash v-model="error" tone="bad" />
+        <Flash v-model="message" />
 
-        <section
-            v-for="tenancy in tenancies"
-            :key="tenancy.id"
-            class="space-y-2 rounded-xl border bg-card p-5"
-        >
-            <h2 class="font-semibold">Kamar {{ tenancy.room_number }}</h2>
-            <p class="text-sm text-muted-foreground">
-                Mulai {{ tenancy.start_date }} ·
-                {{
-                    tenancy.lease_type === 'monthly'
-                        ? 'Bulanan'
-                        : `Berakhir ${tenancy.end_date ?? '—'}`
-                }}
-            </p>
-            <p class="text-sm">
-                Rp{{ tenancy.monthly_price.toLocaleString('id-ID') }} per bulan
-                · jatuh tempo tanggal {{ tenancy.due_day }}
-            </p>
-            <p v-if="tenancy.deposit_amount" class="text-sm">
-                Deposit Rp{{ tenancy.deposit_amount.toLocaleString('id-ID') }}
-            </p>
-        </section>
+        <DashboardPenghuni v-if="tab === 'sewa' && tenancies.length" :sewa="tenancies[0]" :tipe="roomType" :tagihan="invoices" :pembayaran="payments" />
 
-        <p
+        <div v-show="tab === 'sewa'"
             v-if="tenancies.length === 0"
             class="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground"
-        >
-            Tidak ada sewa aktif untuk akun ini.
-        </p>
+        ><DataKosong :ikon="DoorOpen">Tidak ada sewa aktif untuk akun ini.</DataKosong></div>
 
-        <section class="space-y-3 rounded-xl border bg-card p-5">
+        <section v-if="tab === 'tagihan' && !halaman?.[2]" class="space-y-3 rounded-xl border bg-card p-5">
             <h2 class="font-semibold">Tagihan saya</h2>
+            <DataTable :items="baris" :search-keys="['bulan', 'keadaan']" filter-key="keadaan" :filters="['Belum dibayar', 'Terlambat', 'Menunggu verifikasi', 'Dibayar sebagian', 'Lunas'].map((v) => ({ value: v, label: v }))" search-placeholder="Cari periode atau status..." v-slot="{ items: tampil }">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm">
+                        <thead class="border-b text-muted-foreground"><tr><th class="p-3">Periode</th><th class="p-3">Jatuh tempo</th><th class="p-3">Total</th><th class="p-3">Sisa</th><th class="p-3">Status</th><th class="p-3 text-right">Aksi</th></tr></thead>
+                        <tbody>
+                            <tr v-for="i in tampil" :key="i.id" class="border-b last:border-0">
+                                <td class="p-3 font-medium">{{ i.bulan }}</td><td class="p-3">{{ tanggal(i.effective_due) }}</td><td class="p-3">{{ rupiah(i.amount) }}</td><td class="p-3">{{ rupiah(i.remaining) }}</td>
+                                <td class="p-3"><span class="badge" :class="nadaTagihan(i)">{{ i.keadaan }}</span></td>
+                                <td class="p-3 text-right"><Link :href="`${daftar}/${i.id}`" class="icon-action" :aria-label="`Lihat tagihan ${i.bulan}`"><Eye class="size-4" /></Link></td>
+                            </tr>
+                            <tr v-if="!tampil.length"><td colspan="6" class="p-3 text-center text-muted-foreground"><DataKosong :ikon="ReceiptText">Tidak ada tagihan.</DataKosong></td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </DataTable>
+        </section>
+
+        <Jejak v-if="tab === 'tagihan' && halaman?.[2]" :href="daftar" :jejak="[{ label: dipilih ? `Tagihan ${periode(dipilih.period)}` : 'Detail tagihan' }]" />
+        <section v-if="tab === 'tagihan' && halaman?.[2]" class="space-y-3 rounded-xl border bg-card p-5">
             <article
-                v-for="invoice in invoices"
+                v-for="invoice in dipilih ? [dipilih] : []"
                 :key="invoice.id"
                 class="space-y-3 rounded-lg border p-4"
             >
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div>
                         <h3 class="font-medium">
-                            Periode {{ invoice.period }}
+                            Periode {{ periode(invoice.period) }}
                         </h3>
                         <p class="text-sm text-muted-foreground">
-                            Jatuh tempo {{ invoice.effective_due }}
+                            Jatuh tempo {{ tanggal(invoice.effective_due) }}
                             <span v-if="invoice.overdue">· Terlambat</span>
                         </p>
                     </div>
-                    <span class="text-sm">
+                    <span
+                        class="badge"
+                        :class="
+                            invoice.has_pending_payment || invoice.status === 'pending_verification'
+                                ? 'warn'
+                                : ['paid', 'waived'].includes(invoice.status)
+                                  ? 'good'
+                                  : invoice.overdue && !['partial', 'cancelled'].includes(invoice.status)
+                                    ? 'bad'
+                                    : ''
+                        "
+                    >
                         {{
                             invoice.has_pending_payment ||
                             invoice.status === 'pending_verification'
@@ -279,28 +264,18 @@ async function saveVisibility() {
                     Keringanan: {{ rupiah(invoice.reduced) }}
                 </p>
 
-                <button
-                    v-if="
-                        invoice.remaining > 0 &&
-                        !['waived', 'cancelled'].includes(invoice.status)
-                    "
-                    type="button"
-                    class="min-h-9 rounded-full border px-4 text-sm"
-                    @click="startPayment(invoice)"
-                >
-                    Kirim bukti transfer
-                </button>
+                <div v-if="invoice.remaining > 0 && !['waived', 'cancelled'].includes(invoice.status) && payingInvoiceId !== invoice.id" class="flex justify-end">
+                    <button type="button" class="min-h-10 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground" @click="startPayment(invoice)">Kirim bukti transfer</button>
+                </div>
                 <form
                     v-if="payingInvoiceId === invoice.id"
-                    class="grid gap-3 rounded-lg bg-muted/40 p-3 sm:grid-cols-2"
+                    class="grid gap-3 rounded-lg border p-3 sm:grid-cols-2"
                     @submit.prevent="submitPayment(invoice)"
                 >
                     <label class="grid gap-1 text-sm">
                         Nominal (maks. {{ rupiah(invoice.remaining) }})
-                        <input
-                            v-model.number="paymentAmount"
-                            type="number"
-                            min="1"
+                        <InputRupiah
+                            v-model="paymentAmount"
                             :max="invoice.remaining"
                             required
                             class="min-h-10 rounded-md border bg-background px-3"
@@ -315,7 +290,7 @@ async function saveVisibility() {
                             @change="chooseProof"
                         />
                     </label>
-                    <div class="flex gap-2 sm:col-span-2">
+                    <div class="flex justify-end gap-2 sm:col-span-2">
                         <button
                             type="submit"
                             :disabled="uploading"
@@ -334,14 +309,14 @@ async function saveVisibility() {
                 </form>
             </article>
             <p
-                v-if="invoices.length === 0"
+                v-if="!dipilih"
                 class="text-sm text-muted-foreground"
             >
-                Belum ada tagihan untuk sewa aktif.
+                Tagihan tidak ditemukan.
             </p>
         </section>
 
-        <section class="space-y-3 rounded-xl border bg-card p-5">
+        <section v-show="tab === 'pembayaran'" class="space-y-3 rounded-xl border bg-card p-5">
             <h2 class="font-semibold">Riwayat pembayaran</h2>
             <ul v-if="payments.length" class="divide-y">
                 <li
@@ -351,26 +326,29 @@ async function saveVisibility() {
                 >
                     <div>
                         <p class="font-medium">
-                            {{ payment.period }} ·
+                            {{ periode(payment.period) }} ·
                             {{ rupiah(payment.amount) }} ·
                             {{
                                 payment.method === 'cash' ? 'Tunai' : 'Transfer'
                             }}
                         </p>
                         <p class="text-muted-foreground">
-                            {{
-                                payment.status === 'pending'
-                                    ? 'Menunggu konfirmasi'
-                                    : payment.status === 'confirmed'
-                                      ? 'Terkonfirmasi'
-                                      : 'Ditolak'
-                            }}
-                            · {{ payment.created_at.slice(0, 16) }}
+                            <span class="badge" :class="nada(payment.status)">{{ payment.status === 'pending' ? 'Menunggu konfirmasi' : payment.status === 'confirmed' ? 'Terkonfirmasi' : 'Ditolak' }}</span>
+                            · {{ tanggal(payment.created_at) }} · {{ jam(payment.created_at) }}
                         </p>
                         <p v-if="payment.note" class="text-muted-foreground">
                             {{ payment.note }}
                         </p>
                     </div>
+                    <a
+                        v-if="payment.status === 'confirmed'"
+                        :href="`/api/kos/${kosId}/payments/${payment.id}/receipt`"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="ml-auto underline"
+                    >
+                        Kwitansi
+                    </a>
                     <a
                         v-if="payment.has_proof"
                         :href="`/api/kos/${kosId}/payments/${payment.id}/proof`"
@@ -382,126 +360,28 @@ async function saveVisibility() {
                     </a>
                 </li>
             </ul>
-            <p v-else class="text-sm text-muted-foreground">
-                Belum ada pembayaran.
-            </p>
+            <div v-else class="text-sm text-muted-foreground"><DataKosong :ikon="Wallet">Belum ada pembayaran.</DataKosong></div>
         </section>
 
-        <section
-            v-if="tenancies.length"
-            class="space-y-3 rounded-xl border bg-card p-5"
-        >
-            <h2 class="font-semibold">Perpanjang atau keluar</h2>
-            <form
-                class="grid gap-3 sm:grid-cols-2"
-                @submit.prevent="submitRequest"
-            >
-                <label class="grid gap-1 text-sm">
-                    Pengajuan
-                    <select
-                        v-model="requestType"
-                        class="min-h-10 rounded-md border bg-background px-3"
-                    >
-                        <option
-                            v-if="tenancies[0].lease_type === 'fixed'"
-                            value="renew"
-                        >
-                            Perpanjang sewa
-                        </option>
-                        <option value="checkout">Keluar dari kos</option>
-                    </select>
-                </label>
-                <label
-                    v-if="requestType === 'renew'"
-                    class="grid gap-1 text-sm"
-                >
-                    Perpanjangan (bulan)
-                    <input
-                        v-model.number="requestMonths"
-                        type="number"
-                        min="1"
-                        max="24"
-                        required
-                        class="min-h-10 rounded-md border bg-background px-3"
-                    />
-                </label>
-                <label
-                    v-if="requestType === 'checkout'"
-                    class="grid gap-1 text-sm"
-                >
-                    Tanggal keluar
-                    <input
-                        v-model="requestedEndDate"
-                        type="date"
-                        :min="today"
-                        required
-                        class="min-h-10 rounded-md border bg-background px-3"
-                    />
-                </label>
-                <p
-                    v-if="tenancies[0].lease_type !== 'fixed'"
-                    class="text-sm text-muted-foreground sm:col-span-2"
-                >
-                    Sewa bulanan berlanjut otomatis; pengajuan perpanjangan
-                    hanya tersedia untuk sewa tetap.
-                </p>
-                <button
-                    type="submit"
-                    :disabled="submittingRequest"
-                    class="min-h-10 w-fit rounded-full bg-primary px-5 text-sm text-primary-foreground disabled:opacity-50"
-                >
-                    {{ submittingRequest ? 'Mengirim…' : 'Ajukan' }}
-                </button>
-            </form>
+        <template v-if="tab === 'ajuan' && tenancies.length">
+            <PengajuanForm v-if="membuat" :kos-id="kosId" :tenancy="tenancies[0]" :invoices="invoices" :kembali="ajuan" />
+            <PengajuanDaftar v-else :kos-id="kosId" :requests="requests" :buat="`${ajuan}/create`" />
+        </template>
 
-            <ul v-if="requests.length" class="divide-y">
-                <li
-                    v-for="request in requests"
-                    :key="request.id"
-                    class="py-3 text-sm"
-                >
-                    <p class="font-medium">
-                        {{
-                            request.type === 'renew'
-                                ? `Perpanjang ${request.requested_months} bulan`
-                                : `Keluar tanggal ${request.requested_end_date}`
-                        }}
-                        ·
-                        {{
-                            request.status === 'pending'
-                                ? 'Menunggu'
-                                : request.status === 'approved'
-                                  ? 'Disetujui'
-                                  : 'Ditolak'
-                        }}
-                    </p>
-                    <p
-                        v-if="request.proposed_price"
-                        class="text-muted-foreground"
-                    >
-                        Harga baru: {{ rupiah(request.proposed_price) }}
-                    </p>
-                    <p v-if="request.note" class="text-muted-foreground">
-                        Catatan pengelola: {{ request.note }}
-                    </p>
-                </li>
-            </ul>
-        </section>
-
-        <section class="space-y-3 rounded-xl border bg-card p-5">
+        <section v-show="tab === 'privasi'" class="space-y-3 rounded-xl border bg-card p-5">
             <h2 class="font-semibold">Privasi direktori penghuni</h2>
             <label class="flex items-center gap-3 text-sm">
                 <input v-model="hidden" type="checkbox" />
                 Sembunyikan namaku dari direktori penghuni
             </label>
-            <button
+            <div class="flex justify-end"><button
                 type="button"
                 :disabled="saving || tenancies.length === 0"
                 class="min-h-10 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-50"
                 @click="saveVisibility"
             >
                 Simpan privasi
-            </button>
+            </button></div>
         </section>
     </main>
 </template>

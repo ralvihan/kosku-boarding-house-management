@@ -13,13 +13,13 @@ class ReviewService
      */
     public function publicList(string $slug, ?User $user, int $rating = 0, int $beforeId = 0): array
     {
-        $kosId = DB::table('kos')
-            ->where('slug', $slug)
-            ->where('status', 'verified')
-            ->where('is_listed', true)
-            ->value('id');
-        abort_if($kosId === null, 404, 'Kos tidak ditemukan.');
         $userId = $user === null ? 0 : (int) $user->id;
+        // Anggota kos tetap bisa membuka ulasan walau kosnya belum tampil di halaman publik.
+        $kos = DB::table('kos')->where('slug', $slug)->first(['id', 'status', 'is_listed']);
+        abort_if($kos === null, 404, 'Kos tidak ditemukan.');
+        $isPublic = $kos->status === 'verified' && (bool) $kos->is_listed;
+        abort_unless($isPublic || DB::table('kos_members')->where('kos_id', $kos->id)->where('user_id', $userId)->exists(), 404, 'Kos tidak ditemukan.');
+        $kosId = $kos->id;
 
         $itemsQuery = DB::table('reviews as rv')
             ->join('tenancies as t', function ($join): void {
@@ -123,11 +123,11 @@ class ReviewService
         ];
     }
 
-    public function create(int $kosId, User $user, int $rating, ?string $comment, bool $authorHidden): int
+    public function create(int $kosId, User $user, int $rating, ?string $comment, bool $authorHidden, bool $avatarHidden = false): int
     {
         $comment = trim((string) $comment);
 
-        return DB::transaction(function () use ($kosId, $user, $rating, $comment, $authorHidden): int {
+        return DB::transaction(function () use ($kosId, $user, $rating, $comment, $authorHidden, $avatarHidden): int {
             $tenancy = DB::table('tenancies as t')
                 ->leftJoin('reviews as rv', 'rv.tenancy_id', '=', 't.id')
                 ->where('t.kos_id', $kosId)
@@ -148,6 +148,7 @@ class ReviewService
                     'rating' => $rating,
                     'comment' => $comment === '' ? null : $comment,
                     'author_hidden' => $authorHidden,
+                    'avatar_hidden' => $avatarHidden,
                     'created_at' => now(),
                 ]);
             } catch (UniqueConstraintViolationException $exception) {
